@@ -232,7 +232,20 @@ def _today() -> str:
     return datetime.now().strftime("%Y-%m-%d")
 
 
-def _system_with_date(user_id: Optional[str] = None) -> str:
+# 对话所在的场景：告诉模型这一轮是从哪个场景里问的，推荐工具时优先本场景
+SCENE_LABEL = {"job": "求职实习", "abroad": "留学申请", "exam": "期末考试", "study": "学习提效"}
+
+
+def _scene_rule(scene: str) -> str:
+    name = SCENE_LABEL.get(scene)
+    if not name:
+        return ""
+    return (f"【当前场景：{name}】用户是在「{name}」场景里发起这段对话的，旁边就是这个场景的进度记录。"
+            f"推荐工具时优先选「{name}」场景的；需求明显属于别的场景时照常回答，"
+            f"并在结尾提一句可以到那个场景里接着做，那边有对应的进度记录。")
+
+
+def _system_with_date(user_id: Optional[str] = None, scene: str = "") -> str:
     """今天的日期放在系统提示词最前面：模型先知道「现在是哪天」，再读后面和时间有关的规则，
     「今年」「最近」「下一届」才不会按训练数据里的年份去理解。每次调用现取，跨天也对。
 
@@ -240,10 +253,13 @@ def _system_with_date(user_id: Optional[str] = None) -> str:
     用户的实际求职进度，而不是把人当陌生人。
     """
     base = f"今天是 {_today()}。\n\n" + _system_prompt
+    rule = _scene_rule(scene)
+    if rule:
+        base += "\n\n" + rule
     if not user_id:
         return base
     try:
-        ctx = workspace_context.build(user_id)
+        ctx = workspace_context.build(user_id, scene)
         return (base + "\n\n" + ctx) if ctx else base
     except Exception:
         return base
@@ -529,7 +545,8 @@ def _unmask(text: str, mapping: Dict[str, str]) -> str:
 def _extra_body() -> Optional[Dict[str, Any]]:
     """和 SkillExecutor 一致：推理型模型关思维链，省 token 也省延迟。"""
     model = (getattr(_executor, "model", "") or "").lower()
-    if model.startswith("deepseek"):
+    # deepseek 和智谱 glm 用同一种写法关思维链；glm 默认开着，一次分类能慢到十几秒
+    if model.startswith("deepseek") or model.startswith("glm"):
         return {"thinking": {"type": "disabled"}}
     if model.startswith("qwen") or getattr(_executor, "llm_provider", "") == "bailian":
         return {"enable_thinking": False}
@@ -831,10 +848,23 @@ class _TokenUnmasker:
         return _unmask(rest, self.mapping)
 
 
+def _model_error(e: Exception) -> str:
+    """模型超时、连不上、key 不对：给一句人能看懂的话，原始报错留在后端终端。其他错误照原样给。"""
+    name = type(e).__name__
+    if "Timeout" in name or "Connection" in name:
+        print(f"⚠️  模型调用失败：{name}: {e}")
+        return "模型服务暂时没有响应，这一轮没有扣积分，稍后点重试"
+    if "Authentication" in name or "PermissionDenied" in name:
+        print(f"⚠️  模型 key 无效或没有权限：{name}: {e}")
+        return "模型服务的配置有问题（key 无效或没有开通），这一轮没有扣积分，请联系管理员"
+    return str(e)
+
+
 def run_turn_stream(history: List[Dict[str, Any]], user_text: str,
                     user_extra: Optional[Dict[str, Any]] = None,
                     choose_variant: bool = False,
-                    user_id: Optional[str] = None):
+                    user_id: Optional[str] = None,
+                    scene: str = ""):
     """流式版 run_turn：每一步模型调用只请求一次（stream=True），边收边判断。
     收到文字就立刻 yield token；收到 tool_calls 就累积，流结束后执行工具再进下一步。
 
@@ -869,7 +899,7 @@ def run_turn_stream(history: List[Dict[str, Any]], user_text: str,
             masked, mapping = _mask_all(messages)
             kwargs: Dict[str, Any] = dict(
                 model=_executor.model,
-                messages=[{"role": "system", "content": _system_with_date(user_id)}] + masked,
+                messages=[{"role": "system", "content": _system_with_date(user_id, scene)}] + masked,
                 temperature=0.3,
                 max_tokens=2000,
                 extra_body=_extra_body(),
@@ -1104,7 +1134,7 @@ def run_turn_stream(history: List[Dict[str, Any]], user_text: str,
                 break
 
     except Exception as e:
-        yield ev({"type": "error", "message": str(e)})
+        yield ev({"type": "error", "message": _model_error(e)})
         return
 
     new_messages = messages[len(base):]
@@ -1299,7 +1329,7 @@ def run_skill_stream(history: List[Dict[str, Any]], skill_id: str,
         art = make_artifact(skill_id, result.output, result.truncated)
         yield ev({"type": "tool_done", "name": skill.name, "artifact": art})
     except Exception as e:
-        yield ev({"type": "error", "message": str(e)})
+        yield ev({"type": "error", "message": _model_error(e)})
         return
 
     capped_args = {k: (v if len(v) <= HISTORY_ARG_CAP else v[:HISTORY_ARG_CAP] + "…（后文省略）")

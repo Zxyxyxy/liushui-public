@@ -13,7 +13,8 @@ export function Layout() {
   }, [pathname])
 
   // 对话页：占满一屏、不要页脚；会话切换（/chat → /chat/:id）不能重挂载，key 固定
-  if (pathname === '/chat' || pathname.startsWith('/chat/')) {
+  // 场景页也按这个处理，左右分栏要自己控制滚动
+  if (pathname === '/chat' || pathname.startsWith('/chat/') || pathname.startsWith('/s/')) {
     return (
       <div className="flex h-dvh flex-col">
         <TopNav />

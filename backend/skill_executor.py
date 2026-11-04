@@ -57,21 +57,31 @@ class SkillExecutor:
         self.skill_prompts = self._load_skill_prompts()
 
     def _init_llm_client(self):
-        """初始化 LLM 客户端"""
+        """初始化 LLM 客户端。
+
+        三家都设超时：连不上 10 秒放弃；连上后两段输出之间超过 120 秒没动静也放弃。
+        不设的话网关卡住时会一直等到任务上限（10 分钟），前端一直转圈；
+        超时后这一轮报错、预扣的积分退回，用户可以直接重试。
+        """
+        import httpx
+        timeout = httpx.Timeout(120.0, connect=10.0)
         if self.llm_provider == "bailian":
             # 阿里云百炼
             from openai import OpenAI
             self.client = OpenAI(
                 api_key=os.getenv("DASHSCOPE_API_KEY"),
-                base_url="https://dashscope.aliyuncs.com/compatible-mode/v1"
+                base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
+                timeout=timeout, max_retries=1,
             )
-            self.model = "qwen-plus"
+            # 可用 BAILIAN_MODEL 换成 qwen-max 等；不填用 qwen-plus
+            self.model = os.getenv("BAILIAN_MODEL") or "qwen-plus"
 
         elif self.llm_provider == "deepseek":
             from openai import OpenAI
             self.client = OpenAI(
                 api_key=os.getenv("DEEPSEEK_API_KEY"),
-                base_url="https://api.deepseek.com"
+                base_url="https://api.deepseek.com",
+                timeout=timeout, max_retries=1,
             )
             self.model = "deepseek-chat"
 
@@ -84,7 +94,8 @@ class SkillExecutor:
             base_url = (os.getenv("OPENAI_BASE_URL") or "https://api.openai.com/v1").rstrip("/")
             if not base_url.endswith("/v1"):
                 base_url = base_url + "/v1"
-            self.client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"), base_url=base_url)
+            self.client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"), base_url=base_url,
+                                 timeout=timeout, max_retries=1)
             # 模型可用 OPENAI_MODEL 覆盖。默认：官方用 gpt-4o；非官方网关
             #gpt-4o 未绑定渠道会 403，改用网关上实测可调的 deepseek-v4-pro。
             default_model = "gpt-4o" if "api.openai.com" in base_url else "deepseek-v4-pro"
@@ -2631,7 +2642,8 @@ PDF 格式，文件名用 Lastname_Firstname_CV.pdf；除非项目明确要求�
             # 关掉思维链省 token；参数不认识会被网关静默忽略，不会报错。
             extra_body = {}
             model_name = (self.model or "").lower()
-            if model_name.startswith("deepseek"):
+            # deepseek 和智谱 glm 用同一种写法关思维链
+            if model_name.startswith("deepseek") or model_name.startswith("glm"):
                 extra_body = {"thinking": {"type": "disabled"}}
             elif model_name.startswith("qwen") or self.llm_provider == "bailian":
                 extra_body = {"enable_thinking": False}

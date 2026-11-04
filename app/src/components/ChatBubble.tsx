@@ -184,6 +184,8 @@ export function ChatBubble({ message, onRegenerate, actions, isLast, busy, lastI
   )
 }
 
+const ITEM_WORD: Record<string, string> = { job: '投递', abroad: '申请', exam: '科目', study: '作业' }
+
 /** 结果卡片：结果正文 + 方法依据 + 操作栏（归到投递、下载、重新运行、发布经验帖、复制）。结果本身已由服务端自动存进工作台 */
 function ResultCard({
   art,
@@ -235,8 +237,8 @@ function ResultCard({
         <div className="mt-4 flex flex-wrap gap-2 border-t border-water-100 pt-3">
           {art.output_id && art.target_org ? (
             <ActionBtn onClick={() => actions.save(art)}>✓ 已归到 {art.target_org} · 改</ActionBtn>
-          ) : art.output_id && (art.scene === 'job' || art.scene === 'abroad' || !art.scene) ? (
-            <ActionBtn primary onClick={() => actions.save(art)}>🗂️ 归到{art.scene === 'abroad' ? '申请' : '投递'}</ActionBtn>
+          ) : art.output_id ? (
+            <ActionBtn primary onClick={() => actions.save(art)}>🗂️ 归到{ITEM_WORD[art.scene ?? ''] ?? '投递'}</ActionBtn>
           ) : art.output_id ? (
             <span className="self-center rounded-full bg-accent-mint/10 px-3 py-1.5 text-xs text-accent-mint">✓ 已存进运行历史</span>
           ) : null}

@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { useSkills } from '../store/SkillsContext'
 import type { Tool } from '../data/types'
 
@@ -20,63 +21,80 @@ export function SkillChoice({
   if (tools.length === 0) return null
 
   return (
-    <div className="w-full max-w-3xl" style={{ animation: 'rise .3s ease-out both' }}>
+    <div className="@container w-full max-w-3xl" style={{ animation: 'rise .3s ease-out both' }}>
       <p className="mb-2 text-xs text-ink-500">{tools.length > 1 ? `为你挑了 ${tools.length} 款相关工具，对比后选一款继续：` : '这个工具可以帮你：'}</p>
-      <div className={`grid gap-3 ${tools.length > 1 ? 'md:grid-cols-2' : ''}`}>
+      <div className={`grid gap-2.5 ${tools.length > 1 ? '@2xl:grid-cols-2' : ''}`}>
         {tools.map((t, i) => (
-          <div key={t.id} className="glass-deep flex flex-col p-3.5">
-            <div className="flex items-start gap-2.5">
-              <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-water-100 text-lg">{t.icon}</span>
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <p className="font-bold text-ink-900">{t.name}</p>
-                  {i === 0 && tools.length > 1 && (
-                    <span className="rounded-full bg-water-500 px-1.5 py-px text-[10px] font-semibold text-white">平台推荐</span>
-                  )}
-                  {t.variantLabel && (
-                    <span className="rounded-md bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-600 ring-1 ring-amber-200/70 ring-inset">
-                      侧重：{t.variantLabel}
-                    </span>
-                  )}
-                </div>
-                <p className="mt-0.5 text-xs leading-relaxed text-ink-500">{t.promise}</p>
-              </div>
-            </div>
-
-            {t.recommendReason && (
-              <p className="mt-2.5 rounded-xl bg-water-50/80 px-3 py-1.5 text-xs leading-relaxed text-ink-700">
-                <span className="font-semibold text-water-700">推荐理由：</span>
-                <Hl text={t.recommendReason} />
-              </p>
-            )}
-
-            {dimsOf(t) && (
-              <dl className="mt-2.5 space-y-1">
-                {orderedDims(dimsOf(t)!).map(([k, v]) => (
-                  <div key={k} className="flex gap-2 text-xs leading-relaxed">
-                    <dt className="w-8 shrink-0 font-semibold text-ink-400">{k}</dt>
-                    <dd className="min-w-0 flex-1 text-ink-700"><Hl text={v} /></dd>
-                  </div>
-                ))}
-              </dl>
-            )}
-
-            {t.sourceInfo?.repo && (
-              <p className="mt-2.5 text-[11px] text-ink-400">
-                方法依据：{t.sourceInfo.origin}
-              </p>
-            )}
-
-            <div className="flex-1" />
-            <div className="mt-2.5 flex items-center justify-between border-t border-water-100 pt-2.5">
-              <span className="text-[11px] text-ink-400">{t.credits} 积分</span>
-              <button onClick={() => onPick(t)} disabled={disabled} className={i === 0 ? 'btn-water px-4 py-1.5 text-xs' : 'btn-ghost px-4 py-1.5 text-xs'}>
-                用这个
-              </button>
-            </div>
-          </div>
+          <ChoiceCard key={t.id} tool={t} top={i === 0 && tools.length > 1} disabled={disabled} onPick={onPick} />
         ))}
       </div>
+    </div>
+  )
+}
+
+/**
+ * 一款备选：默认只露名字、侧重、一句话和推荐理由，按钮就在名字旁边；
+ * 侧重 / 适合 / 输出这些对比细节收在「看详细对比」里，窄栏里不会一屏只放得下一张卡。
+ */
+function ChoiceCard({ tool: t, top, disabled, onPick }: {
+  tool: Tool; top: boolean; disabled?: boolean; onPick: (tool: Tool) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const dims = dimsOf(t)
+  return (
+    <div className={`glass-deep flex flex-col p-3.5 ${top ? 'ring-1 ring-water-300' : ''}`}>
+      <div className="flex items-start gap-2.5">
+        <span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-water-100 text-base">{t.icon}</span>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+            <p className="text-sm font-bold text-ink-900">{t.name}</p>
+            {top && <span className="rounded-full bg-water-500 px-1.5 py-px text-[10px] font-semibold text-white">平台推荐</span>}
+            {t.variantLabel && (
+              <span className="rounded-md bg-amber-50 px-1.5 py-px text-[10px] font-medium text-amber-600 ring-1 ring-amber-200/70 ring-inset">
+                侧重：{t.variantLabel}
+              </span>
+            )}
+          </div>
+          <p className="mt-1 text-xs leading-relaxed text-ink-500">{t.promise}</p>
+        </div>
+        <div className="flex shrink-0 flex-col items-end gap-1">
+          <button onClick={() => onPick(t)} disabled={disabled} className={top ? 'btn-water px-3.5 py-1.5 text-xs' : 'btn-ghost px-3.5 py-1.5 text-xs'}>
+            用这个
+          </button>
+          <span className="text-[11px] text-ink-400 tabular-nums">{t.credits} 积分</span>
+        </div>
+      </div>
+
+      {t.recommendReason && (
+        <p className="mt-2.5 rounded-xl bg-water-50/80 px-3 py-2 text-xs leading-relaxed text-ink-700">
+          <span className="font-semibold text-water-700">推荐理由：</span>
+          <Hl text={t.recommendReason} />
+        </p>
+      )}
+
+      {(dims || t.sourceInfo?.repo) && (
+        <>
+          <button
+            type="button"
+            onClick={() => setOpen((o) => !o)}
+            aria-expanded={open}
+            className="mt-2 self-start text-[11px] font-medium text-water-600 hover:text-water-800"
+          >
+            {open ? '收起详细对比 ▴' : '看详细对比 ▾'}
+          </button>
+          {open && (
+            <div className="mt-2 space-y-1.5 border-t border-water-100 pt-2">
+              {dims && orderedDims(dims).map(([k, v]) => (
+                <div key={k} className="grid grid-cols-[2.25rem_1fr] gap-2 text-xs leading-relaxed">
+                  <dt className="font-semibold text-ink-400">{k}</dt>
+                  <dd className="min-w-0 text-ink-700"><Hl text={v} /></dd>
+                </div>
+              ))}
+              {t.sourceInfo?.repo && <p className="pt-0.5 text-[11px] text-ink-400">方法依据：{t.sourceInfo.origin}</p>}
+            </div>
+          )}
+        </>
+      )}
     </div>
   )
 }

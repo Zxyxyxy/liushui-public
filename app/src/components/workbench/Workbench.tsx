@@ -1,19 +1,20 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { useSkills } from '../store/SkillsContext'
-import { usePosts } from '../lib/usePosts'
-import { useApp } from '../store/AppContext'
-import { useAuth } from '../store/AuthContext'
-import { ToolRow } from '../components/ToolCard'
-import { PostRow } from '../components/PostCard'
-import { Empty, Modal, Tabs, stag } from '../components/ui/Ui'
-import { Select } from '../components/ui/Select'
-import { DownloadMenu } from '../components/DownloadMenu'
-import { Bubbles, FlowField } from '../components/water/Water'
-import { Markdown } from '../lib/markdown'
-import { checkUploadable, uploadFile, wsApi, type WsEvent, type WsFull, type WsStats, type WsOutput, type WsSummary, type WsTarget } from '../lib/api'
+/**
+ * 工作台的各个部件：目标栏、投递看板与日程、工具结果、收藏、数据统计。
+ * 原来都写在 pages/Workspace.tsx 里，拆出来给工作台页和场景页共用。
+ */
+import { useEffect, useRef, useState } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
+import { useSkills } from '../../store/SkillsContext'
+import { usePosts } from '../../lib/usePosts'
+import { useApp } from '../../store/AppContext'
+import { ToolRow } from '../../components/ToolCard'
+import { PostRow } from '../../components/PostCard'
+import { Empty, Modal, stag } from '../../components/ui/Ui'
+import { Select } from '../../components/ui/Select'
+import { DownloadMenu } from '../../components/DownloadMenu'
+import { Markdown } from '../../lib/markdown'
+import { checkUploadable, uploadFile, wsApi, type WsEvent, type WsFull, type WsStats, type WsOutput, type WsSummary, type WsTarget } from '../../lib/api'
 
-type Tab = 'overview' | 'stats' | 'outputs' | 'saved'
 
 const EVENT_KIND: Record<WsEvent['kind'], { label: string; icon: string }> = {
   deadline: { label: '截止', icon: '⏰' },
@@ -26,8 +27,8 @@ const today = () => new Date().toISOString().slice(0, 10)
 const shortDate = (iso: string) => iso.slice(0, 10)
 
 type Kind = WsSummary['kind']
-/** 求职和留学共用一套界面，只是叫法不同 */
-const TERMS = {
+/** 四类工作台共用一套界面，只是叫法不同 */
+export const TERMS = {
   job: {
     item: '投递', org: '公司', role: '岗位', city: '城市', channel: '渠道：官网 / 内推 / 招聘 App',
     req: '岗位 JD（选填，之后用工具时可以直接带上）', doc: '简历', docUse: '投递用的简历',
@@ -48,8 +49,31 @@ const TERMS = {
     outputsEmpty: '还没有工具结果。在对话里用选校、文书类工具，结果会自动出现在这里。',
     statsEmpty: '在「申请与日程」里把申请推进到「已提交」，这里会算出录取率和各阶段用时。',
   },
+  // 考试、学习提效没有城市、渠道、简历文书和漏斗统计，这几项不显示，文案只是占位
+  exam: {
+    item: '科目', org: '科目', role: '考试类型，如：期末、四级', city: '', channel: '',
+    req: '考试范围和重点（选填，用复习工具时会一起带上）', doc: '', docUse: '',
+    docEmpty: '', toolDoc: '工具生成',
+    data: '', start: 'plan', eventPh: '如：高数期末', eventEmpty: '还没有考试安排',
+    emptyHint: '把这学期要考的科目加进来，考试时间记成日程。在对话里用复习计划、错题类工具时，结果会出现在这里。',
+    fill: '点开补充考试类型和范围', weekly: '',
+    outputsEmpty: '还没有工具结果。在对话里用复习计划、错题类工具，结果会自动出现在这里。',
+    statsEmpty: '',
+  },
+  study: {
+    item: '作业', org: '课程或作业', role: '要交什么，如：8000 字报告、12 页 PPT', city: '', channel: '',
+    req: '作业要求（选填，用工具时会一起带上）', doc: '', docUse: '',
+    docEmpty: '', toolDoc: '工具生成',
+    data: '', start: 'todo', eventPh: '如：报告截止', eventEmpty: '还没有截止日期或汇报安排',
+    emptyHint: '把这周要交的作业、汇报加进来，截止时间记成日程。在对话里用 PPT、润色类工具时，结果会出现在这里。',
+    fill: '点开补充作业要求', weekly: '',
+    outputsEmpty: '还没有工具结果。在对话里用 PPT、笔记、润色类工具，结果会自动出现在这里。',
+    statsEmpty: '',
+  },
 } as const
-const termsOf = (ws: { kind: Kind }) => TERMS[ws.kind] ?? TERMS.job
+/** 只有求职和留学有简历文书、城市渠道和漏斗统计 */
+export const hasPipelineData = (kind: Kind) => kind === 'job' || kind === 'abroad'
+export const termsOf = (ws: { kind: Kind }) => TERMS[ws.kind] ?? TERMS.job
 
 // 结果好的那几个阶段：用绿色
 const WIN = new Set(['offer', 'admitted', 'enrolled'])
@@ -65,122 +89,9 @@ function TierBadge({ tier }: { tier?: string }) {
   return t ? <span className={`shrink-0 rounded px-1.5 py-px text-[10px] font-semibold ${t.tone}`}>{t.label}</span> : null
 }
 
-export function Workspace() {
-  const { user, ready, openAuth } = useAuth()
-  const [params, setParams] = useSearchParams()
-  const [list, setList] = useState<WsSummary[] | null>(null)
-  const [ws, setWs] = useState<WsFull | null>(null)
-  const [tab, setTab] = useState<Tab>('overview')
-  const [loadFailed, setLoadFailed] = useState(false)
-
-  const activeId = params.get('id') ?? list?.[0]?.id
-
-  useEffect(() => {
-    if (!user) { setList(null); setWs(null); return }
-    wsApi.list().then((l) => { if (l) setList(l); else setLoadFailed(true) })
-  }, [user?.id]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  const reload = useCallback(async () => {
-    if (!activeId) return
-    const full = await wsApi.get(activeId)
-    if (full) setWs(full)
-    else setLoadFailed(true)
-  }, [activeId])
-
-  useEffect(() => { setWs(null); reload() }, [reload])
-
-  async function openAbroad() {
-    const id = await wsApi.create('abroad')
-    if (!id) return
-    const l = await wsApi.list()
-    if (l) setList(l)
-    setParams({ id }, { replace: true })
-  }
-
-  if (ready && !user) {
-    return (
-      <div className="mx-auto max-w-3xl px-5 py-20">
-        <Empty icon="🗂️" title="登录后才能使用工作台" sub="工作台里存的是你的投递、简历版本和面试记录，跟着账号走，换设备也能看到。" />
-        <div className="mt-4 flex justify-center">
-          <button onClick={openAuth} className="btn-water px-5 py-2">登录</button>
-        </div>
-      </div>
-    )
-  }
-
-  return (
-    <div>
-      <section className="relative overflow-hidden pb-4 pt-6">
-        <FlowField />
-        <Bubbles count={8} />
-        <div className="relative mx-auto max-w-7xl px-5">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-            <div className="min-w-0 flex-1">
-              <h1 className="text-2xl font-bold tracking-tight text-ink-900 sm:text-3xl">
-                {user?.nickname ? `${user.nickname}的` : '我的'}<span className="text-flow">工作台</span>
-              </h1>
-            </div>
-            {ws && <HeaderStats ws={ws} />}
-          </div>
-        </div>
-      </section>
-
-      <div className="mx-auto max-w-7xl px-5 pb-10">
-        {loadFailed && !ws ? (
-          <Empty icon="🫧" title="工作台暂时打不开" sub="连不上服务器，稍后刷新试试。" />
-        ) : !ws ? (
-          <div className="space-y-3">
-            {Array.from({ length: 4 }, (_, i) => <div key={i} className="skeleton-water h-24 rounded-water" />)}
-          </div>
-        ) : (
-          <>
-            {list && (
-              <div className="mb-4 flex flex-wrap gap-2">
-                {list.map((w) => (
-                  <button
-                    key={w.id}
-                    onClick={() => setParams({ id: w.id }, { replace: true })}
-                    className={`chip ${w.id === ws.id ? 'chip-on' : ''}`}
-                  >
-                    {w.icon} {w.name}
-                  </button>
-                ))}
-                {!list.some((w) => w.kind === 'abroad') && (
-                  <button onClick={openAbroad} className="chip border-dashed text-water-700">＋ 开启留学申请</button>
-                )}
-              </div>
-            )}
-
-            <GoalBar ws={ws} onSaved={reload} />
-
-            <div className="mt-5">
-              <Tabs
-                tabs={[
-                  { id: 'overview' as const, label: `${termsOf(ws).item}与日程`, count: ws.targets.length },
-                  { id: 'stats' as const, label: termsOf(ws).data },
-                  { id: 'outputs' as const, label: '工具结果', count: ws.outputs.length },
-                  { id: 'saved' as const, label: '收藏' },
-                ]}
-                value={tab}
-                onChange={setTab}
-              />
-            </div>
-
-            <div key={tab} className="mt-5" style={{ animation: 'rise .4s cubic-bezier(.22,1,.36,1) both' }}>
-              {tab === 'overview' && <Overview ws={ws} reload={reload} focus={params.get('target')} />}
-              {tab === 'stats' && <Stats ws={ws} />}
-              {tab === 'outputs' && <Outputs ws={ws} reload={reload} />}
-              {tab === 'saved' && <Saved />}
-            </div>
-          </>
-        )}
-      </div>
-    </div>
-  )
-}
 
 // 积分余额顶部导航栏里已经有了，这里不重复
-function HeaderStats({ ws }: { ws: WsFull }) {
+export function HeaderStats({ ws }: { ws: WsFull }) {
   const active = ws.targets.filter((t) => t.stage !== 'closed').length
   const upcoming = ws.events.filter((e) => !e.done && e.date >= today()).length
   const open = ws.todos.filter((t) => !t.done).length
@@ -202,8 +113,15 @@ function Stat({ label, value }: { label: string; value: number }) {
   )
 }
 
+const GOAL_PH: Record<Kind, string> = {
+  job: '目标，如：12 月前拿到一份产品岗 offer',
+  abroad: '目标，如：拿到 UCL BA 的录取',
+  exam: '目标，如：期末每门 80 分以上',
+  study: '目标，如：这学期作业不拖到最后一天',
+}
+
 /** 工作台目标：一句话目标 + 截止日期，可直接编辑 */
-function GoalBar({ ws, onSaved }: { ws: WsFull; onSaved: () => void }) {
+export function GoalBar({ ws, onSaved }: { ws: WsFull; onSaved: () => void }) {
   const [editing, setEditing] = useState(false)
   const [goal, setGoal] = useState(ws.goal)
   const [deadline, setDeadline] = useState(ws.deadline)
@@ -220,7 +138,7 @@ function GoalBar({ ws, onSaved }: { ws: WsFull; onSaved: () => void }) {
       <span className="text-2xl">{ws.icon}</span>
       {editing ? (
         <div className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-row">
-          <input value={goal} onChange={(e) => setGoal(e.target.value)} className="field flex-1 py-2 text-sm" placeholder={ws.kind === 'abroad' ? '目标，如：拿到 UCL BA 的录取' : '目标，如：12 月前拿到一份产品岗 offer'} />
+          <input value={goal} onChange={(e) => setGoal(e.target.value)} className="field flex-1 py-2 text-sm" placeholder={GOAL_PH[ws.kind]} />
           <input type="date" value={deadline} onChange={(e) => setDeadline(e.target.value)} className="field py-2 text-sm sm:w-44" />
           <button onClick={save} className="btn-water shrink-0 px-4 py-2 text-sm">保存</button>
         </div>
@@ -253,7 +171,13 @@ function stageTone(stage: string) {
   return 'bg-water-100 text-water-700'
 }
 
-function Overview({ ws, reload, focus }: { ws: WsFull; reload: () => Promise<void>; focus: string | null }) {
+export function Overview({ ws, reload, focus, stacked = false, highlight = null }: {
+  ws: WsFull; reload: () => Promise<void>; focus: string | null
+  /** 场景页左栏比较窄：看板占满宽，日程和待办并排放在下面 */
+  stacked?: boolean
+  /** 对话里的结果刚归到这条：高亮一下，让人看见结果去了哪 */
+  highlight?: string | null
+}) {
   const { toast } = useApp()
   const [adding, setAdding] = useState<string | null>(null)   // 新建时预选的阶段
   const terms = termsOf(ws)
@@ -293,7 +217,7 @@ function Overview({ ws, reload, focus }: { ws: WsFull; reload: () => Promise<voi
     <div className="space-y-4">
       <WeekStrip ws={ws} />
 
-      <div className="grid gap-4 lg:grid-cols-[1fr_340px]">
+      <div className={`grid gap-4 ${stacked ? '' : 'lg:grid-cols-[1fr_340px]'}`}>
         <div className="glass min-w-0 p-5">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -318,13 +242,13 @@ function Overview({ ws, reload, focus }: { ws: WsFull; reload: () => Promise<voi
               <p className="mt-1 text-xs leading-relaxed text-ink-400">{terms.emptyHint}</p>
             </div>
           ) : view === 'pipeline' ? (
-            <Pipeline ws={ws} targets={targets} onOpen={setEditing} onMove={moveTo} onAdd={setAdding} flash={flash} />
+            <Pipeline ws={ws} targets={targets} onOpen={setEditing} onMove={moveTo} onAdd={setAdding} flash={flash ?? highlight} />
           ) : (
             <TargetList ws={ws} targets={targets} filter={filter} setFilter={setFilter} onOpen={setEditing} />
           )}
         </div>
 
-        <div className="space-y-4">
+        <div className={stacked ? 'grid gap-4 md:grid-cols-2 md:items-start' : 'space-y-4'}>
           <Events ws={ws} reload={reload} />
           <Todos ws={ws} reload={reload} />
         </div>
@@ -356,11 +280,16 @@ function useTargetMeta(ws: WsFull) {
  */
 // 不算漏斗一层的阶段，那一行只显示当前有几条：求职的「想投」还没投出去；留学的「选校中」「准备材料」还没提交，
 // 「面试」很多项目没有；「已结束」是出口。退回到 PRE 里的阶段等于没投过 / 没提交过
+// 考试和提效没有漏斗口径：所有阶段都算在漏斗外
 const OUTSIDE_FUNNEL: Record<Kind, Set<string>> = {
   job: new Set(['wish', 'closed']),
   abroad: new Set(['shortlist', 'prep', 'interview', 'closed']),
+  exam: new Set(['plan', 'review', 'mock', 'closed']),
+  study: new Set(['todo', 'doing', 'closed']),
 }
-const PRE_FUNNEL: Record<Kind, Set<string>> = { job: new Set(['wish']), abroad: new Set(['shortlist', 'prep']) }
+const PRE_FUNNEL: Record<Kind, Set<string>> = {
+  job: new Set(['wish']), abroad: new Set(['shortlist', 'prep']), exam: new Set(), study: new Set(),
+}
 // 样本不到这么多条时不给比例，免得 1/1=100% 这种数字误导人
 const MIN_SAMPLE = 5
 
@@ -598,14 +527,14 @@ function WeekItem({ date, icon, title, org }: { date: string; icon: string; titl
 /** 新建或编辑一条投递；编辑时下面列出它的日期、待办和工具结果 */
 // 能当作「投递用的简历」的：用户自己存的原文，加上简历类工具的结果（那些是优化报告，不是能直接投的简历）
 // 留学这边是文书：用户存的原文，加上文书类工具生成的版本
-const DOC_SOURCE: Record<Kind, string> = { job: 'resume-source', abroad: 'essay-source' }
-const DOC_SKILLS: Record<Kind, Set<string>> = {
+const DOC_SOURCE: Record<Kind, string> = { job: 'resume-source', abroad: 'essay-source', exam: '', study: '' }
+const DOC_SKILLS: Partial<Record<Kind, Set<string>>> = {
   job: new Set(['resume-fix', 'resume-fix-story', 'resume-fix-campus', 'jd-tailor']),
   abroad: new Set(['ps-draft', 'ps-adapt', 'ps-humanize']),
 }
 
 /** 投递弹窗里新增简历原文：上传 PDF / Word，或直接粘贴文字。存好后交给外面选中 */
-function ResumeAdd({ kind, onAdded, onCancel }: { kind: Kind; onAdded: (o: WsOutput) => void; onCancel: () => void }) {
+function ResumeAdd({ kind, onAdded, onCancel }: { kind: 'job' | 'abroad'; onAdded: (o: WsOutput) => void; onCancel: () => void }) {
   const { toast } = useApp()
   const noun = kind === 'abroad' ? '文书' : '简历'
   const [name, setName] = useState('')
@@ -673,7 +602,9 @@ function TargetModal({ ws, target, initialStage, onClose, onSaved, reload }: {
   const [added, setAdded] = useState<WsOutput[]>([])
   const [adding, setAdding] = useState(false)
   const all = [...added, ...ws.outputs]
-  const resumes = [...all.filter((o) => o.skill_id === DOC_SOURCE[ws.kind]), ...all.filter((o) => DOC_SKILLS[ws.kind].has(o.skill_id))]
+  const docs = DOC_SKILLS[ws.kind]
+  const resumes = docs ? [...all.filter((o) => o.skill_id === DOC_SOURCE[ws.kind]), ...all.filter((o) => docs.has(o.skill_id))] : []
+  const full = hasPipelineData(ws.kind)
   const log = target ? ws.stage_log.filter((l) => l.target_id === target.id) : []
   const stageLabel = (id: string) => ws.stages.find((s) => s.id === id)?.label ?? id
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
@@ -689,7 +620,7 @@ function TargetModal({ ws, target, initialStage, onClose, onSaved, reload }: {
   async function remove() {
     if (!target || !confirm(ws.kind === 'abroad'
       ? `删除「${target.org}」这条申请？挂在它下面的日期和自动生成的材料清单会一起删掉，工具结果会保留。`
-      : `删除「${target.org}」这条投递？挂在它下面的日期会一起删掉，工具结果和待办会保留。`)) return
+      : `删除「${target.org}」这条${terms.item}？挂在它下面的日期会一起删掉，工具结果和待办会保留。`)) return
     await wsApi.deleteTarget(target.id)
     onSaved()
   }
@@ -708,8 +639,8 @@ function TargetModal({ ws, target, initialStage, onClose, onSaved, reload }: {
       <div className="mt-4 grid gap-2 sm:grid-cols-2">
         <input value={f.org} onChange={set('org')} placeholder={`${terms.org}（必填）`} className="field py-2 text-sm" />
         <input value={f.role} onChange={set('role')} placeholder={terms.role} className="field py-2 text-sm" />
-        <input value={f.city} onChange={set('city')} placeholder={terms.city} className="field py-2 text-sm" />
-        <input value={f.channel} onChange={set('channel')} placeholder={terms.channel} className="field py-2 text-sm" />
+        {full && <input value={f.city} onChange={set('city')} placeholder={terms.city} className="field py-2 text-sm" />}
+        {full && <input value={f.channel} onChange={set('channel')} placeholder={terms.channel} className="field py-2 text-sm" />}
       </div>
       <div className="mt-3">
         <p className="mb-1.5 text-xs font-semibold text-ink-500">当前阶段</p>
@@ -735,7 +666,7 @@ function TargetModal({ ws, target, initialStage, onClose, onSaved, reload }: {
           </div>
         </div>
       )}
-      <div className="mt-3">
+      {full && <div className="mt-3">
         <div className="mb-1.5 flex items-center">
           <p className="text-xs font-semibold text-ink-500">{terms.docUse}</p>
           {!adding && (
@@ -764,7 +695,7 @@ function TargetModal({ ws, target, initialStage, onClose, onSaved, reload }: {
         )}
         {adding && (
           <ResumeAdd
-            kind={ws.kind}
+            kind={ws.kind === 'abroad' ? 'abroad' : 'job'}
             onCancel={() => setAdding(false)}
             onAdded={(o) => {
               setAdded((xs) => [o, ...xs])
@@ -773,7 +704,7 @@ function TargetModal({ ws, target, initialStage, onClose, onSaved, reload }: {
             }}
           />
         )}
-      </div>
+      </div>}
       <div className="mt-3 grid gap-2">
         <textarea value={f.jd} onChange={set('jd')} rows={3} placeholder={terms.req} className="field py-2 text-sm" />
         <textarea value={f.note} onChange={set('note')} rows={2} placeholder="备注（选填）" className="field py-2 text-sm" />
@@ -858,10 +789,23 @@ function TargetModal({ ws, target, initialStage, onClose, onSaved, reload }: {
   )
 }
 
+const EVENT_DEFAULT: Record<Kind, WsEvent['kind']> = { job: 'interview', abroad: 'deadline', exam: 'test', study: 'deadline' }
+/** 日程类型在不同场景里的叫法：「笔试/测评」在留学里是语言考试，在考试场景里就是考试；考试和提效用不上「面试」 */
+function eventLabel(kind: Kind, k: WsEvent['kind']) {
+  if (k === 'test') return kind === 'abroad' ? '语言考试' : kind === 'exam' ? '考试' : kind === 'study' ? '汇报' : EVENT_KIND.test.label
+  return EVENT_KIND[k].label
+}
+const EVENT_KINDS: Record<Kind, WsEvent['kind'][]> = {
+  job: ['deadline', 'test', 'interview', 'other'],
+  abroad: ['deadline', 'test', 'interview', 'other'],
+  exam: ['test', 'deadline', 'other'],
+  study: ['deadline', 'test', 'other'],
+}
+
 function Events({ ws, reload }: { ws: WsFull; reload: () => void }) {
   const [title, setTitle] = useState('')
   const [date, setDate] = useState('')
-  const [kind, setKind] = useState<WsEvent['kind']>(ws.kind === 'abroad' ? 'deadline' : 'interview')
+  const [kind, setKind] = useState<WsEvent['kind']>(EVENT_DEFAULT[ws.kind])
   const terms = termsOf(ws)
   const [targetId, setTargetId] = useState('')
   const upcoming = ws.events.filter((e) => !e.done)
@@ -899,9 +843,9 @@ function Events({ ws, reload }: { ws: WsFull; reload: () => void }) {
       </div>
       <form onSubmit={add} className="mt-3 space-y-2 border-t border-water-100 pt-3">
         <div className="flex flex-wrap gap-1.5">
-          {(Object.keys(EVENT_KIND) as WsEvent['kind'][]).map((k) => (
+          {EVENT_KINDS[ws.kind].map((k) => (
             <button key={k} type="button" onClick={() => setKind(k)} className={`chip ${kind === k ? 'chip-on' : ''}`}>
-              {EVENT_KIND[k].icon} {ws.kind === 'abroad' && k === 'test' ? '语言考试' : EVENT_KIND[k].label}
+              {EVENT_KIND[k].icon} {eventLabel(ws.kind, k)}
             </button>
           ))}
         </div>
@@ -962,7 +906,7 @@ function Todos({ ws, reload }: { ws: WsFull; reload: () => void }) {
 
 /* ─────────────── 工具结果 ─────────────── */
 
-function Outputs({ ws, reload }: { ws: WsFull; reload: () => void }) {
+export function Outputs({ ws, reload }: { ws: WsFull; reload: () => void }) {
   const { skillsMap } = useSkills()
   const nav = useNavigate()
   const [all, setAll] = useState<WsOutput[] | null>(null)
@@ -1061,7 +1005,7 @@ function Outputs({ ws, reload }: { ws: WsFull; reload: () => void }) {
   )
 }
 
-function Saved() {
+export function Saved() {
   const { skillsMap } = useSkills()
   const { favorites } = useApp()
   const tools = favorites.map((id) => skillsMap[id]).filter(Boolean)
@@ -1086,7 +1030,7 @@ function Saved() {
 
 
 /** 求职数据：转化、在哪一轮结束、每一步用时、近 8 周投递量。服务端算好，这里只展示 */
-function Stats({ ws }: { ws: WsFull }) {
+export function Stats({ ws }: { ws: WsFull }) {
   const terms = termsOf(ws)
   const [s, setS] = useState<WsStats | null>(null)
   const [failed, setFailed] = useState(false)

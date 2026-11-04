@@ -23,12 +23,13 @@ MAX_RUNTIME = 600       # 单轮最多跑多久；超时视为卡死，取消掉
 
 class Job:
     def __init__(self, user_id: str, thread_id: Optional[str], display: str = "", kind: str = "message",
-                 attachments: Optional[list] = None):
+                 attachments: Optional[list] = None, scene: str = ""):
         self.id = uuid.uuid4().hex
         self.user_id = user_id
         self.display = display          # 用户这一轮问的话（给人看的版本）：落库前回到对话页要靠它显示
         self.kind = kind                # message / run / digest / regenerate
         self.attachments = attachments or []
+        self.scene = scene              # 在哪个场景里发起的：回到某个场景的「新对话」时只接这个场景的
         self.thread_id = thread_id      # 新对话在落库后才有，由 produce 产出的 done 事件补上
         self.events: List[str] = []     # 原样的 SSE 文本块
         self.done = False
@@ -80,10 +81,11 @@ def _gc() -> None:
 
 
 def start(user_id: str, thread_id: Optional[str], produce: Callable[[], Iterator[str]],
-          display: str = "", kind: str = "message", attachments: Optional[list] = None) -> Job:
+          display: str = "", kind: str = "message", attachments: Optional[list] = None,
+          scene: str = "") -> Job:
     """在后台线程里把 produce() 跑完。第一个事件告诉前端任务编号，用于离开后重新接上。"""
     _gc()
-    job = Job(user_id, thread_id, display, kind, attachments)
+    job = Job(user_id, thread_id, display, kind, attachments, scene)
     with _lock:
         _jobs[job.id] = job
     job.push(f'data: {{"type":"job","job_id":"{job.id}"}}\n\n')
@@ -126,10 +128,12 @@ def running_for_thread(thread_id: str, user_id: str) -> Optional[Job]:
     return hits[0] if hits else None
 
 
-def running_new(user_id: str) -> Optional[Job]:
-    """用户最近一个还没落库、没有对话编号的新对话任务（在「新对话」里发问后立刻离开的情况）。"""
+def running_new(user_id: str, scene: Optional[str] = None) -> Optional[Job]:
+    """用户最近一个还没落库、没有对话编号的新对话任务（在「新对话」里发问后立刻离开的情况）。
+    传了 scene 就只找这个场景里发起的。"""
     with _lock:
-        hits = [j for j in _jobs.values() if j.user_id == user_id and j.thread_id is None and not j.done]
+        hits = [j for j in _jobs.values() if j.user_id == user_id and j.thread_id is None and not j.done
+                and (scene is None or j.scene == scene)]
     hits.sort(key=lambda j: j.started, reverse=True)
     return hits[0] if hits else None
 

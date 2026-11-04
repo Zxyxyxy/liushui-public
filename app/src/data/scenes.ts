@@ -31,9 +31,9 @@ export const SCENES: Scene[] = [
   },
   {
     id: 'exam',
-    name: '学习考试',
+    name: '期末考试',
     short: '考试',
-    tagline: '计划、总结、错题、进度，稳稳推进',
+    tagline: '复习计划、错题、模拟卷，按考试日期倒排',
     icon: '🎯',
     accent: 'var(--color-accent-mint)',
     gradient: 'from-accent-mint/80 via-water-400/78 to-water-600/85',

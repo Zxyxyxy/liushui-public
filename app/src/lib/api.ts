@@ -345,6 +345,8 @@ export interface ChatThread {
   id: string
   title: string
   updated_at: string
+  /** 所在场景；空串是改版前没归场景的老对话 */
+  scene?: string
 }
 
 export interface StreamEvent {
@@ -388,6 +390,8 @@ export async function* sendChatStream(
     runSkill?: { skillId: string; fields: FormSubmission }
     /** 从首页日报卡片进来：服务端直接回今天的日报，不经过模型、不扣积分 */
     digest?: boolean
+    /** 在哪个场景里发的：新对话建在这个场景下 */
+    scene?: string
   },
 ): AsyncGenerator<StreamEvent> {
   const token = getToken()
@@ -405,6 +409,7 @@ export async function* sendChatStream(
       attachments: opts?.attachments?.length ? opts.attachments : undefined,
       run_skill: opts?.runSkill ? { skill_id: opts.runSkill.skillId, fields: opts.runSkill.fields } : undefined,
       digest: opts?.digest || undefined,
+      scene: opts?.scene || undefined,
     }),
     signal: opts?.signal,
   })
@@ -450,10 +455,12 @@ async function* readSse(body: ReadableStream<Uint8Array>): AsyncGenerator<Stream
 
 export interface LiveTurn { id: string; display: string; kind: 'message' | 'run' | 'digest' | 'regenerate'; attachments: { id: string; name: string }[] }
 
-/** 这个对话（不传就是「新对话」）有没有还在服务端生成的一轮：离开页面后回来时用 */
-export async function fetchLiveTurn(threadId?: string): Promise<LiveTurn | null> {
+/** 这个对话（不传就是「新对话」）有没有还在服务端生成的一轮：离开页面后回来时用。
+ *  场景页的新对话传 scene，只接这个场景里发起的那一轮 */
+export async function fetchLiveTurn(threadId?: string, scene?: string): Promise<LiveTurn | null> {
   try {
-    const resp = await authFetch(`/chat/live${threadId ? `?thread_id=${encodeURIComponent(threadId)}` : ''}`)
+    const q = threadId ? `?thread_id=${encodeURIComponent(threadId)}` : scene ? `?scene=${encodeURIComponent(scene)}` : ''
+    const resp = await authFetch(`/chat/live${q}`)
     const data = await resp.json()
     return data.success ? data.job : null
   } catch {
@@ -508,9 +515,10 @@ export async function sendChat(
   }
 }
 
-export async function fetchChatThreads(): Promise<ChatThread[]> {
+/** 会话列表。scene 传场景只要这个场景的，传 'none' 是改版前没归场景的老对话，不传是全部 */
+export async function fetchChatThreads(scene?: string): Promise<ChatThread[]> {
   try {
-    const resp = await authFetch('/chat/threads')
+    const resp = await authFetch(`/chat/threads${scene ? `?scene=${encodeURIComponent(scene)}` : ''}`)
     const data = await resp.json()
     return data.success ? data.threads : []
   } catch {
@@ -719,8 +727,10 @@ export interface WsOutput {
   credits: number; thread_id: string | null; hint: string; created_at: string; preview: string
   output?: string
 }
+/** 工作台的四种类型，和场景一一对应 */
+export type WsKind = 'job' | 'abroad' | 'exam' | 'study'
 export interface WsSummary {
-  id: string; kind: 'job' | 'abroad'; name: string; icon: string; goal: string; deadline: string
+  id: string; kind: WsKind; name: string; icon: string; goal: string; deadline: string
   target_count: number; open_todos: number; updated_at: string
 }
 export interface WsThread { target_id: string; thread_id: string; summary: string; updated_at: string; title: string }
@@ -809,10 +819,16 @@ export interface WsStats {
   weekly: { week: string; count: number }[]; min_sample: number
 }
 
+/** 首页输入框：关键词没认出来的句子，问模型属于哪个场景。认不出、没登录、出错都是 null */
+export async function classifyScene(text: string): Promise<WsKind | null> {
+  const d = await wsCall<{ scene: WsKind | null }>('/scene/classify', json('POST', { text }))
+  return d?.scene ?? null
+}
+
 export const wsApi = {
   list: () => wsCall<{ workspaces: WsSummary[] }>('/workspaces').then((d) => d?.workspaces ?? null),
   /** 开启某一类工作台（已经有就返回那个）。返回工作台 id */
-  create: (kind: 'job' | 'abroad') => wsCall<{ id: string }>('/workspaces', json('POST', { kind })).then((d) => d?.id ?? null),
+  create: (kind: WsKind) => wsCall<{ id: string }>('/workspaces', json('POST', { kind })).then((d) => d?.id ?? null),
   upcoming: () => wsCall<{ items: WsUpcoming[]; overdue: number }>('/workspaces/upcoming'),
   stats: (id: string) => wsCall<{ stats: WsStats }>(`/workspaces/${encodeURIComponent(id)}/stats`).then((d) => d?.stats ?? null),
   /** 存一份简历原文作为简历版本：粘贴文字，或用刚上传的文件 */

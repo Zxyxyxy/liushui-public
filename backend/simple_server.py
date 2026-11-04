@@ -17,6 +17,7 @@ import uuid
 from db import (init_db, add_review, get_reviews, get_review_stats,
                 add_run as db_add_run, has_run, get_user_counts,
                 create_thread, get_thread, list_threads, append_messages,
+                adopt_thread_scene, THREAD_SCENES,
                 set_thread_title, load_messages, delete_thread,
                 rename_thread, replace_last_turn,
                 get_balance, spend_credits, refund_credits, list_ledger, spent_total,
@@ -971,6 +972,22 @@ def ws_add_resume():
     return jsonify({"success": True, "output": workspace_db.add_doc_source(uid, name, text, kind)})
 
 
+@app.route('/api/scene/classify', methods=['POST'])
+def scene_classify_route():
+    """首页输入框：前端关键词没认出来的句子，问一次模型属于哪个场景。{text} → {scene: job/abroad/exam/study 或 null}。
+    要登录（每次都调模型）；模型不可用、超时、看不出来都返回 null，前端让用户自己选。"""
+    uid = _ws_user()
+    if not uid:
+        return auth_required_response()
+    text = str(_ws_body().get('text') or '')
+    if skill_executor is None or not text.strip():
+        return jsonify({"success": True, "scene": None})
+    import scene_classify
+    from graph import agent as agent_graph
+    scene = scene_classify.classify(skill_executor.client, skill_executor.model, text, agent_graph._extra_body())
+    return jsonify({"success": True, "scene": scene})
+
+
 @app.route('/api/workspaces/prefill', methods=['POST'])
 def ws_prefill():
     """打开工具表单前问一下：能从工作台带入哪些字段（简历、JD、岗位）。只对求职类工具生效。
@@ -1252,7 +1269,9 @@ def chat_live():
         return auth_required_response()
     import turn_jobs
     tid = (request.args.get('thread_id') or '').strip()
-    job = turn_jobs.running_for_thread(tid, u['id']) if tid else turn_jobs.running_new(u['id'])
+    sc = request.args.get('scene')   # 场景页的新对话只接这个场景里发起的；不传是独立对话页，接哪个都行
+    sc = sc if sc in THREAD_SCENES else None
+    job = turn_jobs.running_for_thread(tid, u['id']) if tid else turn_jobs.running_new(u['id'], sc)
     if not job or job.done:
         return jsonify({"success": True, "job": None})
     return jsonify({"success": True, "job": {"id": job.id, "display": job.display, "kind": job.kind,
@@ -1317,6 +1336,9 @@ def chat_stream():
     thread_id = (data.get('thread_id') or '').strip()
     regenerate = bool(data.get('regenerate'))
     user_id = user['id']
+    # 在哪个场景里发的：新对话建在这个场景下；老对话已经有场景的以老对话为准
+    scene = str(data.get('scene') or '')
+    scene = scene if scene in THREAD_SCENES else ''
     attach_ids = data.get('attachments') or []
     user_extra = {}   # 挂在用户消息上的展示字段（不发给模型）
     # 在会话里填完工具表单后提交：{skill_id, fields: {key: {text, uploads: [id]}}}
@@ -1392,6 +1414,10 @@ def chat_stream():
             return app.response_class(_err4(), status=404, mimetype='text/event-stream',
                                       headers={'X-Accel-Buffering': 'no', 'Cache-Control': 'no-cache'})
         history = load_messages(thread_id)
+        if th.get('scene'):
+            scene = th['scene']
+        elif scene:
+            adopt_thread_scene(thread_id, scene)   # 改版前的老对话在某个场景里接着聊：归过去
     else:
         history = []
 
@@ -1437,7 +1463,7 @@ def chat_stream():
             elif want_digest and not regenerate:
                 stream = agent_graph.digest_stream(history)
             else:
-                stream = agent_graph.run_turn_stream(history, message, user_extra, choose_variant, user_id)
+                stream = agent_graph.run_turn_stream(history, message, user_extra, choose_variant, user_id, scene)
             for line in stream:
                 try:
                     obj = _json.loads(line)
@@ -1474,7 +1500,7 @@ def chat_stream():
                 return
 
             if not regenerate and not thread_id:
-                thread_id = create_thread(user_id)
+                thread_id = create_thread(user_id, scene=scene)
 
             # 工具结果自动进工作台（服务端写，不依赖前端点「保存」）；表单里的公司岗位留作归类线索。
             # 先写结果再落消息：结果编号挂在卡片上一起存进历史，刷新后卡片仍能「归到投递」
@@ -1541,7 +1567,7 @@ def chat_stream():
     else:
         display, kind = (user_extra.get('_text') if '_text' in user_extra else message), ("regenerate" if regenerate else "message")
     job = turn_jobs.start(user_id, thread_id or None, produce, display=display, kind=kind,
-                          attachments=user_extra.get('_attachments') or [])
+                          attachments=user_extra.get('_attachments') or [], scene=scene)
 
     def generate():
         yield from job.follow()
@@ -1654,7 +1680,10 @@ def chat_threads():
     user = current_user()
     if not user:
         return auth_required_response()
-    return jsonify({"success": True, "threads": list_threads(user['id'], limit=100)})
+    # ?scene=job 只要这个场景的；?scene=none 是改版前没归场景的老对话；不传是全部
+    sc = request.args.get('scene')
+    sc = sc if sc in THREAD_SCENES or sc == 'none' else None
+    return jsonify({"success": True, "threads": list_threads(user['id'], limit=100, scene=sc)})
 
 
 @app.route('/api/chat/<thread_id>', methods=['GET', 'DELETE', 'PATCH'])

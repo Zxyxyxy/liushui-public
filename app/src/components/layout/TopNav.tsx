@@ -7,12 +7,13 @@ import { CountUp, Drop } from '../water/Water'
 import { Modal } from '../ui/Ui'
 import { fetchPrefs, setDigestOff } from '../../lib/api'
 
+// 「工作台」进上次用的那个场景（/workspace 负责跳转），四个场景在工作台里用标签页切换；
+// 任何一个场景页（/s/...）都算在工作台下面，导航上点亮它
 const NAV = [
   { to: '/', label: '首页' },
-  { to: '/chat', label: '对话' },
+  { to: '/workspace', label: '工作台', match: '/s/' },
   { to: '/market', label: '找工具' },
   { to: '/community', label: '社区' },
-  { to: '/workspace', label: '工作台' },
   { to: '/creator', label: '创作中心' },
 ]
 
@@ -35,6 +36,8 @@ export function TopNav() {
   const [sugOpen, setSugOpen] = useState(false)
   const nav = useNavigate()
   const loc = useLocation()
+  const lit = (n: (typeof NAV)[number], isActive: boolean) =>
+    isActive || ('match' in n && !!n.match && loc.pathname.startsWith(n.match))
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 8)
@@ -110,14 +113,14 @@ export function TopNav() {
               end={n.to === '/'}
               className={({ isActive }) =>
                 `relative rounded-full px-3.5 py-2 text-sm font-semibold transition-colors duration-300 ${
-                  isActive ? 'text-water-700' : 'text-ink-500 hover:text-water-600'
+                  lit(n, isActive) ? 'text-water-700' : 'text-ink-500 hover:text-water-600'
                 }`
               }
             >
               {({ isActive }) => (
                 <>
                   {n.label}
-                  {isActive && (
+                  {lit(n, isActive) && (
                     <span className="absolute inset-x-3 -bottom-0.5 h-0.5 rounded-full bg-gradient-to-r from-water-400 to-water-600" />
                   )}
                 </>
@@ -180,13 +183,6 @@ export function TopNav() {
             <CountUp value={credits} />
             <span className="hidden text-[11px] font-medium text-ink-400 sm:inline">积分</span>
           </button>
-
-          <Link
-            to="/workspace"
-            className="hidden rounded-full border border-water-200/80 bg-white/75 px-3 py-1.5 text-sm font-semibold text-ink-500 backdrop-blur transition-all duration-300 hover:border-water-400 hover:text-water-700 sm:inline-block"
-          >
-            工作台
-          </Link>
 
           {!user ? (
             <button onClick={openAuth} className="btn-water px-4 py-1.5 text-sm">
@@ -266,7 +262,7 @@ export function TopNav() {
             end={n.to === '/'}
             className={({ isActive }) =>
               `shrink-0 rounded-full px-3 py-1.5 text-sm font-semibold transition-colors ${
-                isActive ? 'bg-water-500 text-white' : 'text-ink-500'
+                lit(n, isActive) ? 'bg-water-500 text-white' : 'text-ink-500'
               }`
             }
           >

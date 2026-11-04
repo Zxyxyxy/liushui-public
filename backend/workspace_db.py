@@ -37,6 +37,19 @@ STAGES: Dict[str, List[Dict[str, str]]] = {
         {"id": "enrolled", "label": "已确认入读"},  # 交了押金：多拿几个录取是常态，最后去哪要单独标出来
         {"id": "closed", "label": "已结束"},        # 被拒、撤回、放弃
     ],
+    # 考试和学习提效的条目同样存 ws_targets：org 放科目 / 课程，role 放考试类型 / 作业名，
+    # 考试时间、截止日期记成日程。最后一列都叫 closed，和上面两类一样当「结束」态处理
+    "exam": [
+        {"id": "plan", "label": "还没开始"},
+        {"id": "review", "label": "复习中"},
+        {"id": "mock", "label": "模拟卷"},
+        {"id": "closed", "label": "已考完"},
+    ],
+    "study": [
+        {"id": "todo", "label": "要做"},
+        {"id": "doing", "label": "在做"},
+        {"id": "closed", "label": "已交"},
+    ],
 }
 # 留学申请的选校梯度
 TIERS = ("reach", "match", "safety")
@@ -45,6 +58,8 @@ CHECKLIST = ("个人陈述（PS）", "简历（CV）", "推荐信", "成绩单",
 DEFAULT_WS = {
     "job": {"name": "秋招工作台", "icon": "💼", "goal": "拿到一份满意的 offer"},
     "abroad": {"name": "留学申请工作台", "icon": "🌏", "goal": "拿到心仪项目的录取"},
+    "exam": {"name": "期末考试工作台", "icon": "🎯", "goal": "每门课都稳稳过"},
+    "study": {"name": "学习提效工作台", "icon": "📚", "goal": "作业和汇报按时交"},
 }
 TEXT_CAP = 2000        # 备注、JD 等长文本的上限
 OUTPUT_CAP = 60000     # 一份工具结果最多存多长
@@ -64,7 +79,7 @@ def init_tables() -> None:
             CREATE TABLE IF NOT EXISTS workspaces (
                 id          TEXT PRIMARY KEY,
                 user_id     TEXT NOT NULL,
-                kind        TEXT NOT NULL,          -- job / abroad
+                kind        TEXT NOT NULL,          -- job / abroad / exam / study
                 name        TEXT NOT NULL,
                 icon        TEXT NOT NULL DEFAULT '',
                 goal        TEXT NOT NULL DEFAULT '',
@@ -501,14 +516,14 @@ def upcoming(user_id: str, today: str, days: int = 7) -> Dict[str, Any]:
 
 # 每个工具里「公司 / 岗位 / 学校 / 项目」写在哪个字段：阶段三按这个归到对应投递
 HINT_FIELDS = ("target_role", "position", "jd", "program", "role", "company", "target", "country", "major")
-SCENE_TO_KIND = {"job": "job", "abroad": "abroad"}
+SCENE_TO_KIND = {"job": "job", "abroad": "abroad", "exam": "exam", "study": "study"}
 
 
 def record_output(user_id: str, scene: str, skill_id: str, skill_name: str, credits: int,
                   output: str, thread_id: Optional[str], fields: Optional[Dict[str, str]] = None) -> str:
-    """工具运行成功后由服务端调用。求职和留学类工具的结果自动进对应工作台；其他场景先不挂工作台。"""
+    """工具运行成功后由服务端调用。结果自动进对应场景的工作台，第一次用这个场景的工具时顺手建好。"""
     kind = SCENE_TO_KIND.get(scene)
-    ws_id = ensure_default(user_id, kind) if kind else None   # 第一次用留学工具时顺手建好留学工作台
+    ws_id = ensure_default(user_id, kind) if kind else None
     hint = ""
     if fields:
         parts = [str(fields.get(k) or "").strip() for k in HINT_FIELDS]

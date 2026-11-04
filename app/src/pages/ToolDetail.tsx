@@ -226,7 +226,7 @@ export function ToolDetail() {
 
               <Ripple
                 as="button"
-                onClick={() => nav('/chat', { state: { openTool: tool.id } })}
+                onClick={() => nav(`/s/${tool.scene}`, { state: { openTool: tool.id } })}
                 className="btn-water mt-4 w-full py-3 text-base"
               >
                 开始使用 →

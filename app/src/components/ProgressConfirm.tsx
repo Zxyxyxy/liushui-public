@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import { wsApi, type ProgressItem } from '../lib/api'
 import { useApp } from '../store/AppContext'
 
@@ -28,6 +28,7 @@ export function ProgressConfirm({ threadId, items, onDone }: {
   items: ProgressItem[]
   onDone: (applied: boolean) => void
 }) {
+  const inScene = useLocation().pathname.startsWith('/s/')
   const { toast } = useApp()
   const [rows, setRows] = useState(items.map((it) => ({ it, on: true })))
   const [busy, setBusy] = useState(false)
@@ -98,7 +99,8 @@ export function ProgressConfirm({ threadId, items, onDone }: {
           {busy ? '保存中…' : picked.length ? `加入工作台（${picked.length}）` : '都不加'}
         </button>
         <button onClick={() => onDone(false)} className="btn-quiet px-3 py-1.5 text-xs">忽略</button>
-        <Link to="/workspace" className="ml-auto text-[11px] text-ink-400 hover:text-water-700">打开工作台 →</Link>
+        {/* 场景页里工作台就在左边，不用再给入口 */}
+        {!inScene && <Link to="/workspace" className="ml-auto text-[11px] text-ink-400 hover:text-water-700">打开工作台 →</Link>}
       </div>
     </div>
   )

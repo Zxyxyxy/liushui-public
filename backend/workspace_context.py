@@ -1,8 +1,9 @@
-"""把用户当前的求职 / 留学申请进度拼成一段简短的上下文，注入到每轮对话的 system prompt 里；
-另外负责工具表单的工作台预填。
+"""把用户当前场景的进度（求职 / 留学 / 考试 / 学习提效）拼成一段简短的上下文，注入到每轮对话的
+system prompt 里；另外负责工具表单的工作台预填。
 
 快照只给模型「导向」，不把全量数据塞进去：只显示进行中的（已结束的不显示），每条只有名称、阶段、
 带了哪些材料、最近一个日程。每类最多 8 条、600 字。用户没开的那类工作台不出现。
+对话在哪个场景里，就只带那个场景的快照；改版前没有场景的老对话带求职和留学两类，和原来一样。
 
 JD、文书全文太长，不放快照；工具表单里引用某一条时，另外走 form_prefill 把它们带进去。
 """
@@ -27,7 +28,19 @@ SECTIONS = {
                 "也不要再让用户粘贴。",
         "tags": (("已存项目要求", "jd"), ("已绑文书", "resume_output_id")),
     },
+    "exam": {
+        "head": "【用户当前的考试复习进度，供参考；不要原文重复，用来理解背景和推荐工具】",
+        "rule": "",
+        "tags": (),
+    },
+    "study": {
+        "head": "【用户当前在做的作业和汇报，供参考；不要原文重复，用来理解背景和推荐工具】",
+        "rule": "",
+        "tags": (),
+    },
 }
+# 没有场景的老对话：和改版前一样，只带求职和留学
+LEGACY_KINDS = ("job", "abroad")
 TIER_LABEL = {"reach": "冲刺", "match": "主申", "safety": "保底"}
 EVENT_SHORT = {"interview": "🎤面试", "test": "📝笔试", "deadline": "⏰截止", "other": "📌"}
 MAX_TARGETS = 8
@@ -53,15 +66,16 @@ def _section(user_id: str, kind: str, today: date) -> str:
         if tid not in next_ev or e["date"] < next_ev[tid]["date"]:
             next_ev[tid] = e
     lines = [conf["head"]]
-    if any(str(t.get(col) or "").strip() for t in active for _, col in conf["tags"]):
+    if conf["rule"] and any(str(t.get(col) or "").strip() for t in active for _, col in conf["tags"]):
         lines.append(conf["rule"])   # 放在前面：后面的条目多了会被截断，这条规则不能丢
-    try:
-        import workspace_stats
-        line = workspace_stats.summary_line(ws)
-        if line:
-            lines.append(line)
-    except Exception:
-        pass
+    if kind in LEGACY_KINDS:   # 漏斗统计只有求职和留学有口径
+        try:
+            import workspace_stats
+            line = workspace_stats.summary_line(ws)
+            if line:
+                lines.append(line)
+        except Exception:
+            pass
     for t in active:
         line = f"- {t['org']}"
         if t.get("role"):
@@ -80,10 +94,12 @@ def _section(user_id: str, kind: str, today: date) -> str:
     return "\n".join(lines)[:MAX_CHARS]
 
 
-def build(user_id: str) -> str:
-    """返回可以直接追加到 system prompt 的字符串，或空字符串（没有数据）。"""
+def build(user_id: str, scene: str = "") -> str:
+    """返回可以直接追加到 system prompt 的字符串，或空字符串（没有数据）。
+    scene 是对话所在的场景：只带这个场景；空串是没归场景的老对话。"""
     today = date.today()
-    return "\n\n".join(s for s in (_section(user_id, k, today) for k in SECTIONS) if s)
+    kinds = (scene,) if scene in SECTIONS else LEGACY_KINDS
+    return "\n\n".join(s for s in (_section(user_id, k, today) for k in kinds) if s)
 
 
 # 工具表单里能从工作台带入的字段

@@ -130,6 +130,33 @@ def init_db() -> None:
         cols = {r["name"] for r in conn.execute("PRAGMA table_info(user_prefs)")}
         if "digest_off" not in cols:
             conn.execute("ALTER TABLE user_prefs ADD COLUMN digest_off INTEGER NOT NULL DEFAULT 0")
+        # 老库补列：对话属于哪个场景（job / abroad / exam / study）。空串是改版前的老对话，
+        # 先按它用过的工具推断一次；推断不出来的留空，各场景里放在「以前的对话」
+        cols = {r["name"] for r in conn.execute("PRAGMA table_info(chat_threads)")}
+        if "scene" not in cols:
+            conn.execute("ALTER TABLE chat_threads ADD COLUMN scene TEXT NOT NULL DEFAULT ''")
+            _backfill_thread_scene(conn)
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_threads_scene ON chat_threads(user_id, scene, updated_at DESC)")
+
+
+def _backfill_thread_scene(conn) -> None:
+    """老对话的场景：取它产出的工具结果里最多的那个场景（ws_outputs 记了结果出自哪个对话）。
+    ws_outputs 由 workspace_db 建表；还没建（全新库）就跳过，反正也没有老对话。"""
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ws_outputs'").fetchone():
+        return
+    try:
+        from skill_retrieval import load_skills_from_frontend_data
+        scene_of = {s.id: s.scene for s in load_skills_from_frontend_data()}
+    except Exception:
+        return
+    votes: dict = {}
+    for r in conn.execute("SELECT thread_id, skill_id FROM ws_outputs WHERE thread_id IS NOT NULL"):
+        sc = scene_of.get(r["skill_id"])
+        if sc in THREAD_SCENES:
+            v = votes.setdefault(r["thread_id"], {})
+            v[sc] = v.get(sc, 0) + 1
+    for tid, v in votes.items():
+        conn.execute("UPDATE chat_threads SET scene=? WHERE id=? AND scene=''", (max(v, key=v.get), tid))
 
 
 # ── Runs ─────────────────────────────────────────────────────────────────────
@@ -338,33 +365,48 @@ def invite_stats() -> list:
 
 # ── Agent 对话 ───────────────────────────────────────────────────────────────
 
-def create_thread(user_id: str, title: str = "") -> str:
+# 对话能归属的场景；和前端 data/scenes.ts、skill_retrieval 里技能的 scene 一致
+THREAD_SCENES = ("job", "abroad", "exam", "study")
+
+
+def create_thread(user_id: str, title: str = "", scene: str = "") -> str:
     tid = str(uuid.uuid4())
     now = datetime.now(timezone.utc).isoformat()
+    scene = scene if scene in THREAD_SCENES else ""
     with _conn() as conn:
         conn.execute(
-            "INSERT INTO chat_threads(id, user_id, title, created_at, updated_at) VALUES (?,?,?,?,?)",
-            (tid, user_id, title, now, now),
+            "INSERT INTO chat_threads(id, user_id, title, created_at, updated_at, scene) VALUES (?,?,?,?,?,?)",
+            (tid, user_id, title, now, now, scene),
         )
     return tid
+
+
+def adopt_thread_scene(thread_id: str, scene: str) -> None:
+    """老对话（还没场景）在某个场景里接着聊：归到这个场景。已经有场景的不改。"""
+    if scene not in THREAD_SCENES:
+        return
+    with _conn() as conn:
+        conn.execute("UPDATE chat_threads SET scene=? WHERE id=? AND scene=''", (scene, thread_id))
 
 
 def get_thread(thread_id: str) -> Optional[dict]:
     with _conn() as conn:
         row = conn.execute(
-            "SELECT id, user_id, title, created_at, updated_at FROM chat_threads WHERE id=?",
+            "SELECT id, user_id, title, created_at, updated_at, scene FROM chat_threads WHERE id=?",
             (thread_id,),
         ).fetchone()
     return dict(row) if row else None
 
 
-def list_threads(user_id: str, limit: int = 30) -> list:
+def list_threads(user_id: str, limit: int = 30, scene: Optional[str] = None) -> list:
+    """scene 不传：全部对话。传场景：只要这个场景的。传 'none'：还没归场景的老对话。"""
+    sql = "SELECT id, title, created_at, updated_at, scene FROM chat_threads WHERE user_id=?"
+    args: list = [user_id]
+    if scene is not None:
+        sql += " AND scene=?"
+        args.append("" if scene == "none" else scene)
     with _conn() as conn:
-        rows = conn.execute(
-            "SELECT id, title, created_at, updated_at FROM chat_threads "
-            "WHERE user_id=? ORDER BY updated_at DESC LIMIT ?",
-            (user_id, limit),
-        ).fetchall()
+        rows = conn.execute(sql + " ORDER BY updated_at DESC LIMIT ?", (*args, limit)).fetchall()
     return [dict(r) for r in rows]
 
 
