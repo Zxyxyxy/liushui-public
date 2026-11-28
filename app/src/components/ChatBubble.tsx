@@ -2,7 +2,9 @@ import { useMemo, useState } from 'react'
 import { useSkills } from '../store/SkillsContext'
 import { nextStepsFor } from '../lib/nextSteps'
 import { Markdown } from '../lib/markdown'
+import { JdDecodeReport } from './JdDecodeReport'
 import { DownloadMenu } from './DownloadMenu'
+import { InterviewReport } from './InterviewReport'
 import type { ChatArtifact, ChatMessage, ChatSource } from '../lib/api'
 import { StepList } from './StepList'
 import { SkillChoice } from './SkillChoice'
@@ -234,7 +236,7 @@ function ResultCard({
             <span className="mt-2 block text-xs font-medium text-water-700">打开文件预览</span>
           </span>
         </button>
-      ) : <div className="mt-3"><Markdown text={art.output} /></div>}
+      ) : <div className="mt-3">{['interview-q', 'interview-review'].includes(art.skill_id) && (art.output_html || art.output_id) ? <InterviewReport html={art.output_html} outputId={art.output_id} /> : art.skill_id === 'jd-decode' ? <JdDecodeReport markdown={art.output} /> : <Markdown text={art.output} />}</div>}
       {art.truncated && (
         <p className="mt-3 rounded-xl bg-accent-coral/10 px-3 py-2 text-xs text-accent-coral">
           内容较长，结尾可能被截断，可以让我分段重新生成。
@@ -261,6 +263,7 @@ function ResultCard({
             skillId={art.skill_id}
             name={art.name}
             text={art.output}
+            html={art.output_html}
             className="rounded-full border border-water-200 bg-white/80 px-3 py-1.5 text-xs font-medium text-ink-600 transition-colors hover:border-water-400 hover:text-water-700"
           />
           <ActionBtn onClick={() => onCopy(art.output)}>

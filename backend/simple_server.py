@@ -235,6 +235,10 @@ EXECUTABLE_FIELDS = {
         {"key": "jd", "label": "岗位 JD", "type": "textarea",
          "placeholder": "粘贴目标岗位的招聘要求", "required": True},
     ],
+    "jd-decode": [
+        {"key": "jd", "label": "岗位 JD", "type": "textarea", "upload": True,
+         "placeholder": "粘贴完整的岗位职责和任职要求，或上传 JD 文件", "required": True},
+    ],
 
     # ── 第二批接入的 skill ────────────────────────────────────
     "self-intro": [
@@ -246,15 +250,29 @@ EXECUTABLE_FIELDS = {
     "interview-q": [
         {"key": "resume", "label": "你的简历", "type": "textarea", "upload": True,
          "placeholder": "粘贴简历文本", "required": True},
-        {"key": "jd", "label": "目标岗位 / JD", "type": "textarea",
-         "placeholder": "粘贴招聘要求，或写清岗位名称和方向", "required": True},
+        {"key": "jd", "label": "目标岗位 / JD", "type": "textarea", "upload": True,
+         "placeholder": "粘贴完整 JD，或上传岗位文件；也可以写岗位名称和方向", "required": True},
     ],
     "interview-review": [
         {"key": "recall", "label": "面试过程回忆", "type": "textarea",
-         "placeholder": "尽量按顺序写：面试官问了什么、你怎么答的。越详细复盘越准",
+         "placeholder": "按记得的内容写：考官的问题、你的回答思路、实际追问。记不清的地方直接注明即可",
+         "upload": True,
          "required": True},
         {"key": "position", "label": "面试岗位", "type": "text",
-         "placeholder": "如：字节跳动 产品运营实习", "required": True},
+         "placeholder": "如：AI 漫剧产品运营", "required": True},
+        {"key": "round", "label": "面试轮次", "type": "text",
+         "placeholder": "如：一面、二面、HR 面", "required": False},
+        {"key": "result", "label": "面试结果", "type": "select",
+         "options": ["已通过", "未通过", "等待结果"],
+         "hint": "尚未告知结果时，先做共同复盘。", "required": False},
+        {"key": "feedback", "label": "面试官或 HR 的反馈", "type": "textarea",
+         "placeholder": "如有明确反馈，请写下原话或概述；没有可以留空", "required": False},
+        {"key": "next_round", "label": "下一轮已知信息", "type": "textarea",
+         "placeholder": "如：下周二二面、业务负责人面试；尚不清楚可以留空", "required": False},
+        {"key": "jd", "label": "对应岗位 JD", "type": "textarea", "upload": True,
+         "placeholder": "有对应 JD 可以补充；没有也能按岗位类别分析", "required": False},
+        {"key": "resume", "label": "简历或相关经历", "type": "textarea", "upload": True,
+         "placeholder": "补充与这次面试相关的经历、个人职责和真实数据", "required": False},
     ],
     "school-pick": [
         {"key": "background", "label": "你的背景", "type": "textarea", "upload": True,
@@ -582,6 +600,12 @@ def keyword_search(query: str, top_k: int = 5):
         # 1. 直接匹配 skill 名称
         if skill.name in query:
             score += 10
+
+        # EP01 只需要读懂 JD；它不应被「简历与 JD 匹配」抢走。
+        if any(phrase in query_lower for phrase in (
+                '拆解jd', '拆 jd', '读懂jd', '看懂jd', '分析 jd', '分析jd', '岗位要求怎么拆')):
+            if skill_id == 'jd-decode':
+                score += 20
 
         # 2. 标签匹配
         for tag in skill.tags:
@@ -1178,7 +1202,7 @@ EXPORT_PRACTICE_SKILLS = {'interview-q'}
 @app.route('/api/ws-outputs/<output_id>/export', methods=['GET'])
 def ws_output_export(output_id):
     """下载工具结果。点下载时才现转，不预先生成、不落盘。
-    format=docx / pdf 直接回文件；format=md 回要导出的那份 Markdown 原文。
+    format=docx / pdf / html 直接回文件；format=md 回要导出的那份 Markdown 原文。
     mode：full 完整结果 / resume 只要「完整优化版简历」（简历类）/ practice 每题留作答框（面试题类）。"""
     uid = _ws_user()
     if not uid:
@@ -1204,17 +1228,33 @@ def ws_output_export(output_id):
     title = o['skill_name'] + (f" · {org}" if org else '')
     meta = f"流水 · 生成于 {day}"
 
-    if fmt == 'md':
-        text = o['output'] or ''
+    output_text = o['output'] or ''
+    report_module = None
+    if o['skill_id'] == 'interview-q':
+        import interview_q
+        report_module = interview_q
+        title, base = '面试预判与追问', '面试预判与追问'
+    elif o['skill_id'] == 'interview-review':
+        import interview_review
+        report_module = interview_review
+        title = base = interview_review.TITLE
+    if report_module:
+        output_text = report_module.sanitize_output(output_text)
+    if fmt == 'html':
+        if not report_module:
+            return jsonify(success=False, error='该工具暂不支持 HTML 导出'), 400
+        data, ext, mime = report_module.build_html(output_text).encode('utf-8'), 'html', 'text/html'
+    elif fmt == 'md':
+        text = output_text
         if mode == 'resume':
             text = docx_export.resume_section(text) or text
         return jsonify({"success": True, "text": text, "title": title, "meta": meta,
                         "mode": mode, "filename": base})
-    if fmt == 'pdf':
+    elif fmt == 'pdf':
         import pdf_export
-        data, ext, mime = pdf_export.build(o['output'] or '', title, meta, mode), 'pdf', 'application/pdf'
+        data, ext, mime = pdf_export.build(output_text, title, meta, mode), 'pdf', 'application/pdf'
     else:
-        data, ext, mime = (docx_export.build(o['output'] or '', title, meta, mode), 'docx',
+        data, ext, mime = (docx_export.build(output_text, title, meta, mode), 'docx',
                            'application/vnd.openxmlformats-officedocument.wordprocessingml.document')
     from urllib.parse import quote
     resp = app.response_class(data, mimetype=mime)

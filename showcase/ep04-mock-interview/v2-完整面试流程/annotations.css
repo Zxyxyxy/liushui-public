@@ -1,0 +1,21 @@
+/* Annotations add emphasis without changing the approved text or type scale. */
+:root{--note-good:#24734f;--note-good-fill:#d9f0de;--note-gap:#9a5b10;--note-gap-fill:#ffe7b9;--note-tip:#2854a8;--note-tip-fill:#d9e6ff}
+.note-good{--note-ink:var(--note-good);--note-fill:var(--note-good-fill)}
+.note-gap{--note-ink:var(--note-gap);--note-fill:var(--note-gap-fill)}
+.note-tip{--note-ink:var(--note-tip);--note-fill:var(--note-tip-fill)}
+.text-annotation{color:inherit;background:var(--note-fill);border-bottom:2px solid var(--note-ink);padding:0;border-radius:2px;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+.stage-header .annotation-key{display:flex;flex-direction:row;align-items:center;gap:12px;margin-left:16px;font-size:17px;white-space:nowrap}
+.stage-header .annotation-key span{display:flex;align-items:center;gap:6px;font-size:17px;color:var(--note-ink)}
+.annotation-key i{width:13px;height:13px;background:var(--note-fill);border-bottom:2px solid var(--note-ink);font-style:normal}
+.annotation-notes{display:flex;flex-direction:column;gap:8px;flex-shrink:0;font-size:20px;line-height:1.55}
+.annotation-note{display:flex;align-items:baseline;gap:12px;margin:0;color:#465775}
+.annotation-note b{flex-shrink:0;color:var(--note-ink);background:var(--note-fill);font-size:17px;font-weight:600;line-height:1.5;padding:1px 7px;border-radius:3px}
+.annotation-note span{min-width:0}
+.deep-dive .annotation-notes{font-size:19px;gap:6px}
+.report-annotated{position:relative;width:82%;margin:0 auto;flex-shrink:0}
+.feedback .report-annotated .report-crop{display:block;width:100%;margin:0}
+.report-mark{position:absolute;background:var(--note-fill);opacity:.65;mix-blend-mode:multiply;border-bottom:2px solid var(--note-ink);border-radius:2px}
+.report-annotation-notes{position:absolute;left:0;right:0;bottom:2%;display:flex;justify-content:space-between;gap:12px;font-size:15px;line-height:1.6;color:#526580}
+.report-annotation-notes span{border-left:3px solid var(--note-ink);padding-left:8px}
+.report-annotation-notes b{font-weight:600;color:var(--note-ink)}
+@media print{.text-annotation,.report-mark,.annotation-note b,.annotation-key i{-webkit-print-color-adjust:exact;print-color-adjust:exact}}

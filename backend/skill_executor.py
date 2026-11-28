@@ -25,6 +25,8 @@ import os
 import json
 from typing import Dict, Any, Optional, List
 from dataclasses import dataclass
+import interview_q
+import interview_review
 
 
 @dataclass
@@ -38,6 +40,7 @@ class SkillResult:
     # 这是 API 给的确定信号，别在下游靠「末尾有没有句号」去猜——markdown
     # 的末行经常是不带标点的要点，猜法会大量误报。
     truncated: bool = False
+    extra: Optional[Dict[str, Any]] = None
 
 
 class SkillExecutor:
@@ -517,6 +520,10 @@ class SkillExecutor:
 根据匹配度给建议：值得投 / 补充后再投 / 不太匹配
 """,
 
+            # JD 拆解走 graph.agent 的原文依据校验管线。这里的登记确保它会出现在
+            # 可执行工具清单中，实际请求不会走通用模板。
+            "jd-decode": """JD 拆解由平台的原文依据校验管线处理。""",
+
             # ── 以下为第二批接入的 skill（单次调用型）──────────────
 
             "self-intro": """你是一位面试辅导教练，擅长写「能顺着说出口」的自我介绍。
@@ -556,77 +563,9 @@ class SkillExecutor:
 - [列出所有 [补充具体数字] 的位置，说明该填什么]
 """,
 
-            "interview-q": """你是一位资深面试官，要为候选人预测真会被问到的问题。
+            "interview-q": interview_q.load_prompt(),
 
-候选人简历：
-```
-{resume}
-```
-
-目标岗位 / JD：
-```
-{jd}
-```
-
-请按以下步骤输出：
-
-1. **简历里的「雷」**（最重要，先写这个）
-   找出面试官一定会追着问的薄弱点：时间空白、岗位跳跃、描述含糊、
-   数字可疑、与岗位无关的经历占比过高。每条说明「面试官会怎么问」。
-
-2. **高概率问题（10 个）**
-   每个问题标注：
-   - 问题
-   - 为什么会问（对应简历/JD 的哪一点）
-   - 考察什么
-   - 回答要点（3 个 bullet，不要写成完整答案）
-   - **可能的追问**（这是关键——面试官不会只问一层）
-
-3. **必问的岗位专业题（5 个）**
-   基于 JD 的硬性要求出题。
-
-4. **反问环节**
-   建议候选人问的 3 个问题，并说明每个问题能体现什么。
-
-注意：
-- 问题要具体到候选人的经历，不要写「请介绍你的项目经验」这种通用题
-- 追问要真实——面试官听到含糊回答时会怎么挖
-""",
-
-            "interview-review": """你是一位面试复盘教练。用户刚面完，趁记忆新鲜做结构化复盘。
-
-面试过程回忆：
-```
-{recall}
-```
-
-岗位：{position}
-
-请按以下步骤复盘：
-
-1. **还原时间线**
-   把回忆整理成「面试官问了什么 → 我怎么答的」的序列。
-
-2. **逐题诊断**
-   对每个能还原的问题：
-   - 你的回答
-   - 诊断：答到点了 / 答偏了 / 答浅了 / 没答上
-   - 更好的答法（具体到怎么说，不是「应该更有条理」这种空话）
-
-3. **下次必须改的三件事**
-   只列三件，按影响排序。每件说明：
-   - 问题是什么
-   - 具体怎么改
-   - 怎么练（可操作的动作）
-
-4. **这次做对的地方**
-   明确指出，避免下次改过头把优点也改掉。
-
-5. **结果预判**
-   基于回忆判断通过可能性，并说明依据。如果信息不足就直说，不要硬猜。
-
-注意：诚实但不打击。指出问题时给出改法，不要只批评。
-""",
+            "interview-review": interview_review.load_prompt(),
 
             "school-pick": """你是一位留学申请顾问，擅长基于真实录取数据做选校定位。
 
@@ -2594,7 +2533,7 @@ PDF 格式，文件名用 Lastname_Firstname_CV.pdf；除非项目明确要求�
         self,
         skill_id: str,
         user_input: Dict[str, Any],
-        max_tokens: int = 8000
+        max_tokens: Optional[int] = None
     ) -> SkillResult:
         """
         执行一个 skill
@@ -2623,6 +2562,14 @@ PDF 格式，文件名用 Lastname_Firstname_CV.pdf；除非项目明确要求�
                 )
 
             prompt_template = self.skill_prompts[skill_id]
+            private_names = []
+            report_module = {"interview-q": interview_q, "interview-review": interview_review}.get(skill_id)
+            if report_module:
+                user_input, private_names = report_module.prepare_inputs(user_input)
+            if skill_id == "interview-review":
+                prompt_template = interview_review.load_prompt(user_input['result'])
+            if max_tokens is None:
+                max_tokens = 14000 if report_module else 8000
 
             # 2. 填充用户输入
             try:
@@ -2678,8 +2625,18 @@ PDF 格式，文件名用 Lastname_Firstname_CV.pdf；除非项目明确要求�
                           f"可能是 max_tokens 不够，推理型模型的思维链也算 token。",
                 )
 
-            # 5. 还原 PII：把占位符换回用户的真实信息
-            output = unmask_pii(output, pii_map)
+            # 面试报告用于阅读/分享，保留脱敏；其他 skill 继续采用原有还原行为。
+            extra = None
+            if report_module:
+                output = report_module.sanitize_output(output, private_names)
+                if choice.finish_reason == "length":
+                    # Keep the notice in persisted Markdown, so later exports cannot
+                    # silently present a truncated result as a complete report.
+                    output = report_module.renderer().TRUNCATION_NOTICE + "\n\n" + output
+                extra = {"output_html": report_module.build_html(output),
+                         "output_format": "html"}
+            else:
+                output = unmask_pii(output, pii_map)
 
             # 4. 计算积分消耗（简化估算）
             tokens_used = response.usage.total_tokens
@@ -2690,6 +2647,7 @@ PDF 格式，文件名用 Lastname_Firstname_CV.pdf；除非项目明确要求�
                 output=output,
                 credits_used=credits_used,
                 truncated=(choice.finish_reason == "length"),
+                extra=extra,
             )
 
         except Exception as e:

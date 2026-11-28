@@ -10,11 +10,12 @@ const PRACTICE_SKILLS = new Set(['interview-q'])
 type Item = { label: string; run: () => void }
 
 /** 工具结果的下载菜单：Word、PDF，简历类多一组「只要简历」，面试题多一组「练习版」。点了才由服务端生成 */
-export function DownloadMenu({ outputId, skillId, name, text, up, className }: {
+export function DownloadMenu({ outputId, skillId, name, text, html, up, className }: {
   outputId?: string
   skillId: string
   name: string
   text: string
+  html?: string
   /** 向上展开（放在卡片底部时用） */
   up?: boolean
   className?: string
@@ -37,6 +38,12 @@ export function DownloadMenu({ outputId, skillId, name, text, up, className }: {
     { label: '📕 PDF 文档', run: () => go('pdf', mode) },
   ]
   const groups: { title?: string; items: Item[] }[] = []
+  if (['interview-q', 'interview-review'].includes(skillId) && (outputId || html)) {
+    groups.push({ items: [{ label: '🌐 HTML 阅读报告', run: () => {
+      if (html) { setOpen(false); downloadText(skillId === 'interview-review' ? '面试复盘与下一轮准备.html' : '面试预判与追问.html', html, 'text/html;charset=utf-8') }
+      else void go('html', 'full')
+    } }] })
+  }
   if (outputId) {
     groups.push({ items: both('full') })
     if (RESUME_SKILLS.has(skillId)) groups.push({ title: '只要修改后的简历', items: both('resume') })

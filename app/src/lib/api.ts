@@ -220,6 +220,8 @@ export interface ChatArtifact {
   name: string
   credits: number
   output: string
+  output_html?: string
+  output_format?: 'html'
   truncated?: boolean
   /** 这一版的侧重（有备选版本的工具才有） */
   variant?: string

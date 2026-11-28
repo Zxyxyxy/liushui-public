@@ -1,0 +1,25 @@
+{
+  "turns": [
+    {"key":"M01","turn":1,"page":"intro","kind":"good","quote":"主要想让不太会写提示词的人也能用起来","note":"把功能与新手的使用困难联系起来，用户视角清楚。"},
+    {"key":"M01","turn":1,"page":"intro","kind":"gap","quote":"我想多接触真实用户","note":"从申请动机再走一步：补一个能证明岗位贡献的动作或作品。"},
+    {"key":"M02","turn":1,"page":"internship","kind":"good","quote":"我做的主要是需求拆解、竞品调研和功能流程设计","note":"已交代职责范围，后续可挑一项功能展开个人动作。"},
+    {"key":"M02","turn":1,"page":"internship","kind":"gap","quote":"首次出图成功率提升 20%","note":"成果数字需要补基线、统计周期和计算方式，不能只记结论。"},
+    {"key":"M02","turn":3,"page":"deep-dive","kind":"gap","quote":"具体到一个标签怎么定","note":"补标签选择的依据，以及自己负责的那一步决策。"},
+    {"key":"M02","turn":5,"page":"deep-dive","kind":"gap","quote":"基线和统计口径没有准备好","note":"补起止值、统计周期，并区分相对提升与百分点。"},
+    {"key":"M02","turn":5,"page":"deep-dive","kind":"good","quote":"这个得回去核对当时的数据","note":"承认口径不确定，没有临时编造指标定义。"},
+    {"key":"M03","turn":1,"page":"scenario","kind":"gap","quote":"200 个赞看起来不算少","note":"缺少账号基准和受众信息，还不能据此判断内容有效。"},
+    {"key":"M03","turn":1,"page":"scenario","kind":"tip","quote":"先跟账号平时的表现比一下","note":"把比较方法说具体：比较什么指标、哪个周期、哪类内容。"},
+    {"key":"M03","turn":2,"page":"followup","kind":"tip","quote":"怎么确认点赞的人是我们想找的外贸商家","note":"追问抓住了关键：有互动的人，是否就是目标客户。"},
+    {"key":"M03","turn":3,"page":"followup","kind":"gap","quote":"但也不知道这样有没有意义","note":"还需明确查看哪些信息，以及用什么标准作出判断。"},
+    {"key":"M03","turn":4,"page":"hint","kind":"tip","quote":"先把“内容有人喜欢”和“内容触达了目标客户”分开","note":"先补受众信息，再判断内容与咨询入口的问题。"},
+    {"key":"M03","turn":4,"page":"hint","kind":"gap","quote":"公开主页只能提供线索","note":"主页线索不足以确认身份，需要其他信息交叉验证。"},
+    {"key":"M03","turn":5,"page":"retry","kind":"good","quote":"再抽样看评论里的问题","note":"提示后开始区分娱乐兴趣与业务需求；这是提示后的表现。"},
+    {"key":"M03","turn":5,"page":"retry","kind":"gap","quote":"观察多长时间、怎样才算有效咨询","note":"下一轮补观察周期与有效咨询标准，再换一道题独立练习。"}
+  ],
+  "report": [
+    {"kind":"good","rect":[160,158,128,40],"label":"主线清楚","note":"经历围绕 AI 产品与用户使用展开。"},
+    {"kind":"gap","rect":[320,329,416,40],"label":"补个人动作与数据","note":"用具体材料说明个人动作，并核对成果数字的口径。"},
+    {"kind":"tip","rect":[384,559,256,40],"label":"提示后查受众","note":"先查受众再判断；提示后的变化单独记录。"},
+    {"kind":"tip","rect":[0,792,144,40],"label":"优先重练","note":"补证据后，换一道新题独立练习。"}
+  ]
+}

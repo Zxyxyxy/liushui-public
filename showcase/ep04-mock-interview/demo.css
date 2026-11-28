@@ -1,0 +1,32 @@
+/* EP04: keep the existing reading layout; make interview turns distinct. */
+.workspace{grid-template-columns:236px minmax(0,1fr);gap:32px}
+.nav-marker{flex:0 0 32px;color:#5c6d89;font-size:11px;font-weight:650}
+.nav-link[aria-current="page"] .nav-marker{color:var(--cobalt)}
+.nav-divider{margin-top:10px}
+.panel-context{display:flex;align-items:center;gap:10px;font-size:12px;font-weight:600;color:#365a95;margin-bottom:14px}
+.panel-context span{font-size:11px;font-weight:400;color:var(--muted);border-left:1px solid var(--line);padding-left:10px}
+.panel:has(.question) .panel-heading{margin-bottom:24px}
+.panel-heading{align-items:flex-start;flex-wrap:wrap}
+.panel-heading h2{font-size:23px}
+.panel .source-note{font-size:13px;color:var(--muted);line-height:1.85;margin-bottom:28px}
+.turn{margin:0 0 30px;padding:2px 0 2px 20px;border-left:3px solid #b9c8df}
+.turn.interviewer{border-left-color:var(--cobalt);background:#f3f6fd;padding:16px 20px}
+.turn.coach{border-left-color:#226b62;background:#eff7f5;padding:16px 20px}
+.turn.assisted{border-left-style:dashed;border-left-color:#226b62}
+.turn .role{font-size:13px;font-weight:650;color:#365a95;margin:0 0 13px;line-height:1.7}
+.turn.coach .role,.turn.assisted .role{color:#226b62}
+.turn.candidate:not(.assisted) .role{color:#59677c}
+.turn p{line-height:1.95;margin-bottom:18px}
+.turn p:last-child{margin-bottom:0}
+.question[open] .answer{padding:8px 0 28px}
+.question .turn:last-child{margin-bottom:0}
+.question h3{font-size:16px}
+.question ul{font-size:16px;color:var(--ink)}
+.question .answer>p{margin-bottom:22px;line-height:1.95}
+.question li{margin-bottom:16px}
+.panel-content>p{line-height:1.95}
+.panel-content>p strong,.answer>p strong{font-weight:600}
+.sidebar-note{padding:15px 0;border-top:1px solid var(--line);margin-top:22px}
+@media(max-width:1000px){.workspace{grid-template-columns:196px minmax(0,1fr);gap:24px}.nav-link{padding-left:8px;gap:7px}.panel-heading h2{font-size:22px}}
+@media(max-width:760px){body{font-size:16px}.workspace{display:block}.nav-divider{margin-top:0}.nav-link{font-size:13px;min-height:44px}.nav-marker{flex-basis:26px;font-size:10px}.panel{padding:22px 18px}.panel-heading h2{font-size:21px}.turn{padding-left:13px;margin-bottom:27px}.turn.interviewer,.turn.coach{padding:14px}.turn p{line-height:1.9}.turn .role{font-size:12px}.question h3{font-size:16px}.panel-context{font-size:11px}.top-actions{flex-wrap:wrap}.title-group h1{font-size:23px}}
+@media print{.panel-context{font-size:9pt}.panel-context span{font-size:8pt}.turn{break-inside:auto}.turn .role{break-after:avoid}.panel .source-note{font-size:10pt}.question summary{break-after:avoid}.panel-heading h2{font-size:18pt}.turn p,.question .answer>p{line-height:1.7}.turn.interviewer,.turn.coach{background:transparent}}

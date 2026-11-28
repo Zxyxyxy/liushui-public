@@ -42,6 +42,14 @@ KEEP_USER_TURNS = 8
 # 工具结果里带回给模型的 skill 输出上限。让模型能回答追问（「第二页再短一点」），
 # 又不至于把上下文撑爆
 TOOL_RESULT_CAP = 6000
+# 面试题结果需要保留问题、回答框架和追问，供用户后续按题号继续打磨。
+TOOL_RESULT_CAP_BY_SKILL = {"interview-q": 24000, "interview-review": 24000}
+
+
+def _tool_result_for_history(skill_id: str, output: str) -> str:
+    """按 skill 控制对话历史里的结果长度，保留后续追问所需上下文。"""
+    cap = TOOL_RESULT_CAP_BY_SKILL.get(skill_id, TOOL_RESULT_CAP)
+    return output[:cap] + ("…（后文省略）" if len(output) > cap else "")
 
 
 class AgentState(TypedDict, total=False):
@@ -142,7 +150,8 @@ def _timed(label: str, fn):
 # 有专门管线的工具：不走 skill_executor 里那段通用提示词
 #   resume-fix：两步走，第一步诊断 + 追问（免费），第二步按真实数据重写（resume_fix.py）
 #   jd-match  ：分条 → 逐条判定 → 机械校验 → 规则算分，和离线评测同一套（jd_match.py）
-PIPELINE_SKILLS = {"resume-fix", "jd-match"}
+#   jd-decode ：分条 → JD 原文回链校验 → 面试准备清单（jd_decode.py）
+PIPELINE_SKILLS = {"resume-fix", "jd-match", "jd-decode"}
 
 
 def run_skill(sid: str, params: Dict[str, str]):
@@ -155,9 +164,15 @@ def run_skill(sid: str, params: Dict[str, str]):
     if sid not in PIPELINE_SKILLS:
         return _executor.execute(sid, params)
     from pii import mask_pii, unmask_pii
+    import jd_decode
     import jd_match
     import resume_fix
     try:
+        if sid == "jd-decode":
+            jd, mapping = mask_pii(params.get("jd", ""))
+            r = jd_decode.run(jd, _timed("JD 拆解·原文依据检查", lambda m: _call_json(m, 6000)))
+            return SkillResult(success=True, output=unmask_pii(r["markdown"], mapping), credits_used=0)
+
         if sid == "jd-match":
             resume, mapping = mask_pii(params.get("resume", ""))
             r = jd_match.run(resume, params.get("jd", ""), _timed("JD 匹配·逐条判定", lambda m: _call_json(m, 6000)))
@@ -186,7 +201,7 @@ def run_skill(sid: str, params: Dict[str, str]):
         r = resume_fix.rewrite(resume, role, params.get(resume_fix.ANSWERS_KEY, ""),
                                _timed("简历修改·重写", lambda m: _call_text(m, 6000)))
         return SkillResult(success=True, output=unmask_pii(r["markdown"], mapping), credits_used=0)
-    except (resume_fix.ResumeFixError, jd_match.JdMatchError) as e:
+    except (resume_fix.ResumeFixError, jd_match.JdMatchError, jd_decode.JdDecodeError) as e:
         return SkillResult(success=False, output="", credits_used=0, error=str(e))
 
 
@@ -587,9 +602,10 @@ _SYSTEM_TEMPLATE = """你是「流水」的 AI 助手，帮学生在求职、留
 3. 调用工具并不会立刻运行：平台会把你填的参数做成表单，让用户检查后自己点「运行」。所以信息够了就调用，
    调用前用一句话说明将使用哪个工具、消耗多少积分；不要说「已经运行」「马上出结果」，也不要在对话里自己代做工具该做的事。
 4. 用户在表单里点运行后，工具才会执行，完整结果会直接展示给用户。你只需用一两句话说明结果已出，并建议下一步（比如接着用哪个工具、
-   怎么微调），不要把结果内容再复述一遍。用户追问结果里的细节时，可以依据工具返回的内容回答。
+   怎么微调），不要把结果内容再复述一遍。用户追问结果里的细节时，可以依据工具返回的内容回答。特别是追问「面试问题生成」时，直接基于已有结果按模块与题号解释、打磨回答框架或模拟下一层追问；用户补充自己预计会被问的问题时，也可以直接分析，不因简历/JD 没有原文而跳过。属于岗位类别常见题的，标明“岗位类别常见题（推断）”及适用理由；用户担心某题并不代表该公司一定会问。除非用户提供了新简历/JD 或明确要求重新预测，否则不要重开表单。回答和模拟中不得替用户编造经历、数据或结果，信息不足时先指出需要补充的事实。
 5. 同类工具有多个、或用户拿不定主意时，调用 compare_skills 做对比，再给出你的推荐和理由。
-   用户问今天或最近 AI 圈有什么新动态、想每天学一点 AI 时，调用 ai_digest 取今天的 AI 日报（免费），不要用联网搜索代替。
+    用户问今天或最近 AI 圈有什么新动态、想每天学一点 AI 时，调用 ai_digest 取今天的 AI 日报（免费），不要用联网搜索代替。
+   面试准备及后续追问默认保持脱敏：不复述姓名、联系方式、个人主页、来源文件名或本地路径；可保留与能力有关的项目和真实结果。
 6. 优先用平台已有的工具：只要上面的清单里有能办成这件事的，就走工具，不要用自己的回答替代工具产出。
    一件事需要多个工具接力时，按顺序一步步带用户做（比如先「简历修改」，再「面试问题生成」）。
 7. 平台上没有对应工具的需求：不要说「做不到」就结束。先判断用户要的是什么：
@@ -793,7 +809,7 @@ def tools_node(state: AgentState) -> Dict[str, Any]:
 
         artifacts.append(make_artifact(sid, result.output, result.truncated, getattr(result, "extra", None)))
         out = result.output
-        capped = out[:TOOL_RESULT_CAP] + ("…（后文省略）" if len(out) > TOOL_RESULT_CAP else "")
+        capped = _tool_result_for_history(sid, out)
         note = "\n注意：输出被长度上限截断，可建议用户分段重试。" if result.truncated else ""
         reply(
             f"已执行「{skill.name}」，完整结果已经展示给用户，不要复述。"
@@ -1371,6 +1387,18 @@ def run_skill_stream(history: List[Dict[str, Any]], skill_id: str,
         yield ev({"type": "error", "message": f"还没填：{'、'.join(lacking)}"})
         return
 
+    history_fields = fields_text
+    if skill_id == 'interview-q':
+        import interview_q
+        history_fields, _ = interview_q.prepare_inputs(fields_text)
+    elif skill_id == 'interview-review':
+        import interview_review
+        try:
+            history_fields, _ = interview_review.prepare_inputs(fields_text)
+        except ValueError as exc:
+            yield ev({"type": "error", "message": str(exc)})
+            return
+
     # 给人看的摘要：长文本只留开头，来自文件的写「已上传 xxx」，不把解析出来的原文露出来
     shown_lines: List[str] = []
     model_lines: List[str] = []
@@ -1385,7 +1413,10 @@ def run_skill_stream(history: List[Dict[str, Any]], skill_id: str,
         if not typed:
             continue
         shown_lines.append(f"{f['label']}：{val}")
-        model_lines.append(f"{f['label']}：{('（来自上传文件 ' + '、'.join(names) + '）') if names else _brief(typed, 200)}")
+        if skill_id in ('interview-q', 'interview-review'):
+            model_lines.append(f"{f['label']}：{_brief(history_fields.get(k, ''), 200)}")
+        else:
+            model_lines.append(f"{f['label']}：{('（来自上传文件 ' + '、'.join(names) + '）') if names else _brief(typed, 200)}")
 
     user_extra = {
         "_text": f"使用「{skill.name}」\n" + "\n".join(shown_lines),
@@ -1468,10 +1499,11 @@ def run_skill_stream(history: List[Dict[str, Any]], skill_id: str,
         yield ev({"type": "error", "message": _model_error(e)})
         return
 
-    capped_args = {k: (v if len(v) <= HISTORY_ARG_CAP else v[:HISTORY_ARG_CAP] + "…（后文省略）")
-                   for k, v in fields_text.items()}
+    arg_cap = 12000 if skill_id in ('interview-q', 'interview-review') else HISTORY_ARG_CAP
+    capped_args = {k: (v if len(v) <= arg_cap else v[:arg_cap] + "…（后文省略）")
+                   for k, v in history_fields.items()}
     out = result.output
-    capped = out[:TOOL_RESULT_CAP] + ("…（后文省略）" if len(out) > TOOL_RESULT_CAP else "")
+    capped = _tool_result_for_history(skill_id, out)
     new_messages = [
         user_msg,
         {"role": "assistant", "content": "", "tool_calls": [{

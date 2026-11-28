@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react'
 import type { ConversationFile } from '../lib/conversationFiles'
 import { fetchExport } from '../lib/exportDoc'
 import { Markdown } from '../lib/markdown'
+import { JdDecodeReport } from './JdDecodeReport'
 import { DownloadMenu } from './DownloadMenu'
+import { InterviewReport } from './InterviewReport'
 
 type PreviewMode = 'content' | 'word' | 'pdf'
 
@@ -62,7 +64,7 @@ export function ConversationFilePreviewPanel({
                 <option key={artifact.key} value={artifact.key}>{artifact.name} · 第 {artifact.ordinal} 份</option>
               ))}
             </select>
-            {active && <DownloadMenu outputId={active.output_id} skillId={active.skill_id} name={active.name} text={active.output}
+            {active && <DownloadMenu outputId={active.output_id} skillId={active.skill_id} name={active.name} text={active.output} html={active.output_html}
               className="shrink-0 rounded-lg border border-water-200 bg-white px-2.5 py-2 text-xs font-semibold text-water-800 hover:bg-water-50" />}
             {active && <button type="button" onClick={onContinue}
               className="shrink-0 rounded-lg bg-water-600 px-2.5 py-2 text-xs font-semibold text-white hover:bg-water-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-water-700">
@@ -76,7 +78,7 @@ export function ConversationFilePreviewPanel({
               {([['content', '内容'], ['word', 'Word'], ['pdf', 'PDF']] as const).map(([value, label]) => (
                 <button key={value} type="button" aria-pressed={mode === value} onClick={() => setMode(value)}
                   className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-water-700 ${mode === value ? 'bg-white text-water-800 shadow-sm' : 'text-ink-500 hover:text-water-700'}`}>
-                  {label}
+                  {value === 'content' && ['interview-q', 'interview-review'].includes(active.skill_id) ? 'HTML 报告' : label}
                 </button>
               ))}
             </div>
@@ -93,10 +95,14 @@ export function ConversationFilePreviewPanel({
           </div>
         ) : mode === 'pdf' ? (
           <FilePdfPreview key={`${active.key}:${active.output}`} file={active} />
+        ) : mode === 'content' && ['interview-q', 'interview-review'].includes(active.skill_id) && (active.output_html || active.output_id) ? (
+          <InterviewReport key={`${active.key}:${active.output}`} html={active.output_html} outputId={active.output_id} />
         ) : (
           <article className={`mx-auto min-h-full w-full rounded-xl border border-water-100 bg-white p-4 shadow-[0_2px_10px_rgba(10,37,64,.04)] sm:p-6 ${mode === 'word' ? 'max-w-[760px] sm:p-9' : 'max-w-4xl'}`}>
             {mode === 'word' && <p className="mb-5 border-b border-water-100 pb-3 text-right text-[11px] text-ink-400">Word 内容预览 · 分页与字体以下载文件为准</p>}
-            <div className="break-words"><Markdown text={active.output} /></div>
+            <div className="break-words">{active.skill_id === 'jd-decode' && mode === 'content'
+              ? <JdDecodeReport markdown={active.output} />
+              : <Markdown text={active.output} />}</div>
           </article>
         )}
       </div>

@@ -14,6 +14,8 @@ import { Empty, Modal, stag } from '../../components/ui/Ui'
 import { Select } from '../../components/ui/Select'
 import { DownloadMenu } from '../../components/DownloadMenu'
 import { Markdown } from '../../lib/markdown'
+import { JdDecodeReport } from '../JdDecodeReport'
+import { InterviewReport } from '../InterviewReport'
 import { fetchExport } from '../../lib/exportDoc'
 import { checkUploadable, uploadFile, wsApi, type WsEvent, type WsFull, type WsStats, type WsOutput, type WsSummary, type WsTarget } from '../../lib/api'
 
@@ -1006,7 +1008,7 @@ function OutputPreview({ output, onClose, onContinue, onDelete }: {
               {([['markdown', 'Markdown'], ['word', 'Word'], ['pdf', 'PDF']] as const).map(([id, label]) => (
                 <button key={id} role="tab" aria-selected={format === id} onClick={() => setFormat(id)}
                   className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${format === id ? 'bg-white text-water-800 shadow-sm' : 'text-ink-500 hover:text-water-700'}`}>
-                  {label}
+                  {id === 'markdown' && ['interview-q', 'interview-review'].includes(output.skill_id) ? 'HTML 报告' : label}
                 </button>
               ))}
             </div>
@@ -1025,8 +1027,12 @@ function OutputPreview({ output, onClose, onContinue, onDelete }: {
               <p className="mb-8 border-b border-water-100 pb-4 text-right text-xs text-ink-400">Word 内容预览 · 分页与字体以下载文件为准</p>
               <article className="text-[15px] leading-8 text-ink-800"><Markdown text={text} /></article>
             </div>
+          ) : ['interview-q', 'interview-review'].includes(output.skill_id) ? (
+            <InterviewReport outputId={output.id} />
           ) : (
-            <article className="mx-auto max-w-4xl rounded-2xl border border-water-100 bg-white p-5 text-sm leading-7 shadow-sm sm:p-8"><Markdown text={text} /></article>
+            <article className={`mx-auto max-w-4xl overflow-hidden border border-water-100 bg-white text-sm leading-7 shadow-sm ${output.skill_id === 'jd-decode' ? '' : 'rounded-2xl p-5 sm:p-8'}`}>
+              {output.skill_id === 'jd-decode' ? <JdDecodeReport markdown={text} /> : <Markdown text={text} />}
+            </article>
           )}
         </div>
         <footer className="flex shrink-0 items-center justify-between gap-3 border-t border-water-100 bg-white/90 px-4 py-3 sm:px-6">

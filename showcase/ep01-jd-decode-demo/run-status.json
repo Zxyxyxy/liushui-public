@@ -1,0 +1,26 @@
+{
+  "time": "2026-11-24T15:12:47.927241+08:00",
+  "skill": "jd-decode",
+  "input_source": "backend/test_jd_decode.py::JD (synthetic fixture)",
+  "provider": "openai",
+  "model": "glm-5.3",
+  "calls": [
+    {
+      "seconds": 9.7,
+      "finish_reason": "stop",
+      "usage": {
+        "completion_tokens": 1344,
+        "prompt_tokens": 1388,
+        "total_tokens": 2732,
+        "completion_tokens_details": null,
+        "prompt_tokens_details": {
+          "audio_tokens": null,
+          "cache_write_tokens": null,
+          "cached_tokens": 64
+        }
+      }
+    }
+  ],
+  "status": "passed",
+  "validation_errors": []
+}

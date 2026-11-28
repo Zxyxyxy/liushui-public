@@ -68,6 +68,7 @@ def load_test_dataset(difficulty: str = "all") -> List[Dict]:
             # 求职实习场景（7条）
             {"id": "easy_011", "query": "帮我改简历", "ground_truth": ["resume-fix"], "difficulty": "easy"},
             {"id": "easy_012", "query": "看看我的简历和这个JD匹配度怎么样", "ground_truth": ["jd-match"], "difficulty": "easy"},
+            {"id": "easy_012b", "query": "收到面试邀请了，帮我拆解这份 JD，告诉我该准备什么", "ground_truth": ["jd-decode"], "difficulty": "easy"},
             {"id": "easy_013", "query": "明天面试需要准备自我介绍", "ground_truth": ["self-intro"], "difficulty": "easy"},
             {"id": "easy_014", "query": "预测一下面试可能会问什么问题", "ground_truth": ["interview-q"], "difficulty": "easy"},
             {"id": "easy_016", "query": "刚面试完想复盘一下", "ground_truth": ["interview-review"], "difficulty": "easy"},

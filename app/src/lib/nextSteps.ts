@@ -15,6 +15,10 @@ export interface NextStep {
 // 求职链路 简历 → 匹配度 → 自我介绍 → 面试题 → 复盘；留学链路 背景 → 选校 → 文书；
 // 考试链路 计划 / 资料 / 错题。没列到的工具退回「同场景相关工具」。
 const FLOW: Record<string, { skillId: string; label: string }[]> = {
+  'jd-decode': [
+    { skillId: 'interview-q', label: '结合简历，预判面试官会问什么' },
+    { skillId: 'jd-match', label: '拿简历逐条对照这份 JD' },
+  ],
   'resume-fix': [
     { skillId: 'jd-match', label: '拿这份简历对一下目标岗位 JD，看匹配度' },
     { skillId: 'self-intro', label: '根据这份简历生成面试自我介绍' },
@@ -120,8 +124,8 @@ const FLOW: Record<string, { skillId: string; label: string }[]> = {
     { skillId: 'interview-review', label: '面完后做一次复盘' },
   ],
   'interview-review': [
-    { skillId: 'thank-you-letter', label: '趁今天给面试官发一封感谢信' },
-    { skillId: 'interview-q', label: '针对薄弱点再预测一轮问题' },
+    { skillId: 'interview-q', label: '结合复盘重点准备后续问题' },
+    { skillId: 'story-bank', label: '补齐关键经历的案例与证据' },
     { skillId: 'resume-fix', label: '把复盘发现的问题改进简历' },
   ],
   'thank-you-letter': [

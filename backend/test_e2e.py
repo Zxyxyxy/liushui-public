@@ -238,6 +238,7 @@ class E2ETest:
             "note-tidy": ["notes"],
             "ppt-outline": ["topic", "minutes", "audience", "material"],
             "jd-match": ["resume", "jd"],
+            "jd-decode": ["jd"],
         }
         return skill_fields.get(skill_id, [])
 

@@ -205,3 +205,7 @@ cloudflared tunnel --url http://127.0.0.1:5173
 | tutor-skills | https://github.com/bevibing/tutor-skills |
 
 另有一批工具来自黎恬整理的 skill 合集。`skills/resume-jd-match/` 是本项目自己写的 skill。
+
+## 内容展示与换机备份
+
+[EP01 / EP02 / EP04 内容与演示](showcase/README.md) · [本次源码备份与恢复说明](docs/RETURN_BACKUP.md)

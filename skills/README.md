@@ -102,10 +102,10 @@
 - ✅ `jd-match` → `resume-tailoring-skill` + `resume-jd-match`
 - ✅ `resume-extract` → `resume-builder-skill`
 - ✅ `self-intro` → `resume-builder-skill`
-- ✅ `interview-q` → 待定
+- ✅ `interview-q` → 本地 `interview-q`：简历/JD/岗位类别出题 + 分题型回答框架与追问 + 脱敏交互 HTML
 - ⚠️ `mock-interview` → 需要多轮对话支持
 - ⚠️ `job-tracker` → 需要数据持久化
-- ⚠️ `interview-review` → 待定
+- ✅ `interview-review` → 本地 `interview-review`：真实问答复盘 + 未通过后补强 / 通过后下一轮准备 + 脱敏 HTML 报告
 - ⚠️ `wf-autumn` → 工作流类型
 
 ### 留学申请（abroad）

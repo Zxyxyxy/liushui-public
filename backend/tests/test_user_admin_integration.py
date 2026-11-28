@@ -105,6 +105,51 @@ class UserAdminIntegrationTests(unittest.TestCase):
         self.assertEqual(db.get_balance(self.uid), 171)
         self.assertTrue(any(row['kind'] == 'refund' for row in db.list_ledger(self.uid)))
 
+    def test_jd_decode_pipeline_uses_jd_only_and_saves_grounded_preparation_brief(self):
+        self.configure_skill('jd-decode', 23)
+        fields = {'jd': '岗位职责：\n1. 支持增长实验设计和效果复盘。\n2. 与产品、运营协作推进结论落地。\n任职要求：\n1. 熟悉 SQL 数据分析。'}
+        decoded = json.dumps({
+            'overview': {'roleSummary': '岗位围绕增长实验分析和协作落地开展工作。',
+                         'interpretationNote': '仅根据 JD 职责与要求概括。',
+                         'basisQuotes': ['支持增长实验设计和效果复盘', '与产品、运营协作推进结论落地']},
+            'tasks': [
+                {'task': '支持增长实验设计和复盘', 'jdQuote': '支持增长实验设计和效果复盘',
+                 'interpretation': '准备增长实验案例。', 'certainty': '明确'},
+                {'task': '跨团队推进结论落地', 'jdQuote': '与产品、运营协作推进结论落地',
+                 'interpretation': '准备协作推进案例。', 'certainty': '明确'},
+            ],
+            'requirements': [{'requirement': 'SQL 数据分析', 'jdQuote': '熟悉 SQL 数据分析',
+                              'whyItMatters': '需说明分析过程和口径。'}],
+            'bonusItems': [],
+            'questionsToConfirm': [{'question': '当前重点增长指标是什么？', 'why': '决定案例和指标准备重点。',
+                                    'basisQuote': '支持增长实验设计和效果复盘'}],
+            'preparationChecklist': [
+                {'priority': 'P0', 'action': '整理增长实验案例', 'deliverable': '包含假设、指标和复盘的案例提纲',
+                 'basisQuotes': ['支持增长实验设计和效果复盘']},
+                {'priority': 'P0', 'action': '复习 SQL 分析过程', 'deliverable': '可解释数据提取与分析思路',
+                 'basisQuotes': ['熟悉 SQL 数据分析']},
+                {'priority': 'P1', 'action': '准备协作案例', 'deliverable': '说明协作对象、个人动作和落地结果',
+                 'basisQuotes': ['与产品、运营协作推进结论落地']},
+            ],
+        }, ensure_ascii=False)
+        with patch.object(agent, '_call_json', return_value=decoded), \
+                patch.object(agent.web_search, 'configured', return_value=False):
+            _, events = self.run_skill('jd-decode', fields)
+        done = events[-1]
+        self.assertEqual(done['type'], 'done', events)
+        self.assertEqual(done['balance'], 177)
+        self.assertEqual(done['artifacts'][0]['credits'], 23)
+        self.assertIn('### 先准备什么', done['artifacts'][0]['output'])
+        tool = next(s for s in self.client.get('/api/skills', headers=self.headers).get_json()['skills']
+                    if s['id'] == 'jd-decode')
+        self.assertTrue(tool['is_executable'])
+        self.assertEqual([f['key'] for f in tool['fields']], ['jd'])
+
+        with patch.object(agent, '_call_json', Mock(side_effect=AssertionError('不应调用模型'))):
+            _, events = self.run_skill('jd-decode', {'jd': '增长分析岗'})
+        self.assertEqual(events[-1]['type'], 'error', events)
+        self.assertEqual(db.get_balance(self.uid), 177)
+
     def test_disabled_pipeline_skill_or_scene_never_calls_model_or_spends(self):
         for control in ('skill', 'scene'):
             with self.subTest(control=control):

@@ -2,7 +2,7 @@ import { authFetch } from './auth'
 
 /** full 完整结果 / resume 只要「完整优化版简历」/ practice 每题留作答框 */
 export type ExportMode = 'full' | 'resume' | 'practice'
-export type ExportFormat = 'docx' | 'pdf'
+export type ExportFormat = 'docx' | 'pdf' | 'html'
 export type ExportFile = { blob: Blob; name: string }
 export type ExportResult = { ok: true; file: ExportFile } | { ok: false; error: string }
 
@@ -10,7 +10,7 @@ async function errorOf(resp: Response, fallback: string) {
   try { return (await resp.json()).error || fallback } catch { return fallback }
 }
 
-/** 请求 Word / PDF 文件：下载和应用内预览共用同一个服务端导出结果。 */
+/** 请求 Word / PDF / HTML：下载和应用内预览共用同一个服务端导出结果。 */
 export async function fetchExport(outputId: string, format: ExportFormat, mode: ExportMode): Promise<ExportResult> {
   try {
     const resp = await authFetch(`/ws-outputs/${encodeURIComponent(outputId)}/export?format=${format}&mode=${mode}`)
@@ -24,7 +24,7 @@ export async function fetchExport(outputId: string, format: ExportFormat, mode: 
   }
 }
 
-/** 下载 Word / PDF：点了才让服务端现转。返回错误文案，成功返回 null */
+/** 下载导出文件：点了才让服务端现转。返回错误文案，成功返回 null */
 export async function downloadExport(outputId: string, format: ExportFormat, mode: ExportMode): Promise<string | null> {
   const result = await fetchExport(outputId, format, mode)
   if (!result.ok) return result.error

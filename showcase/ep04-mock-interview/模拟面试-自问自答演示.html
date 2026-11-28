@@ -1,0 +1,296 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-NFaW3V/8ctanHc1Mg6WZmyWsOR358FePtNfSsaVGagk='; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; connect-src 'none'"><title>EP04 · 模拟面试｜自问自答演示</title><style>:root{--paper:#fff;--canvas:#f2f5fa;--ink:#1d2c43;--cobalt:#234fd2;--soft-blue:#e8eeff;--muted:#5b687c;--line:#dce3ef;font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;color:var(--ink);background:var(--canvas);font-synthesis:none}
+*{box-sizing:border-box}html{scroll-behavior:auto}body{margin:0;font-size:16px;line-height:1.85}button,a{-webkit-tap-highlight-color:transparent}button{font:inherit;cursor:pointer}button:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid var(--cobalt);outline-offset:4px}a{color:inherit;text-decoration:none}button{color:var(--ink)}
+.topbar{background:var(--paper);border-bottom:1px solid var(--line)}.topbar-inner{max-width:1320px;margin:auto;padding:24px 40px;display:flex;align-items:center;justify-content:space-between;gap:28px}.title-group{display:flex;gap:16px;align-items:center}.page-mark{width:48px;height:54px;background:var(--cobalt);color:#fff;border-radius:5px 5px 18px 5px;display:grid;place-content:center;font-weight:650;line-height:1.15;text-align:center;font-size:12px;flex-shrink:0}.page-mark span{font-size:21px;line-height:1.5}.title-group h1{font-size:24px;line-height:1.4;letter-spacing:-.5px;margin:0 0 3px;font-weight:650}.subtitle{font-size:13px;color:var(--muted);margin:0}.top-actions{display:flex;gap:10px;align-items:center;flex-shrink:0}.top-actions button,.expand-button{border:1px solid var(--line);background:white;padding:7px 14px;border-radius:7px;font-size:13px;line-height:1.8}.top-actions button:hover,.expand-button:hover{border-color:var(--cobalt);color:var(--cobalt)}.top-actions .mode-button{background:var(--cobalt);color:white;border-color:var(--cobalt)}
+.workspace{max-width:1320px;margin:auto;display:grid;grid-template-columns:238px minmax(0,1fr);gap:36px;padding:32px 40px 64px;align-items:start}.sidebar{position:sticky;top:28px}.nav-caption{font-size:12px;color:var(--muted);margin:0 0 12px 12px}.nav-list{display:flex;flex-direction:column;gap:5px}.nav-link{display:flex;align-items:center;gap:10px;min-height:47px;padding:10px 11px;font-size:14px;border-radius:7px;border-left:3px solid transparent;line-height:1.5}.nav-link:hover{background:#e9eef8}.nav-link[aria-current="page"]{background:var(--soft-blue);border-left-color:var(--cobalt);font-weight:600;color:#2346b1}.nav-icon{font-size:17px;width:22px;text-align:center;flex-shrink:0}.nav-count{font-size:11px;margin-left:auto;white-space:nowrap;color:var(--muted);font-weight:400}.nav-secondary{border-top:1px solid var(--line);padding-top:12px;margin-top:18px}.sidebar-note{margin:24px 14px 0;font-size:12px;line-height:1.8;color:var(--muted)}
+.reader{min-width:0}.reader-status{font-size:12px;color:var(--muted);display:flex;justify-content:space-between;margin-bottom:14px;gap:10px}.reader-status .status-hint{color:#365a95}.panel{background:var(--paper);padding:30px 36px 36px;border:1px solid var(--line);border-radius:12px;margin-bottom:24px;box-shadow:0 3px 12px rgba(36,67,124,.025)}.panel-heading{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-bottom:26px;padding-bottom:20px;border-bottom:1px solid var(--line)}.panel-heading h2{font-size:24px;line-height:1.45;margin:0;font-weight:650;letter-spacing:-.4px}.panel-heading h2:focus{outline:none}.expand-button{white-space:nowrap;flex-shrink:0;font-size:12px;padding:5px 9px}.panel p{margin:0 0 23px;white-space:pre-line;overflow-wrap:anywhere}.panel p:last-child{margin-bottom:0}.panel strong{font-weight:650;color:#1d355b}.panel-content>p:first-child strong:first-child,.panel-content>p:nth-child(2) strong:first-child{display:inline-block;margin-right:3px}.panel-content>p{line-height:2}.panel>p{font-size:13px;color:var(--muted);margin-bottom:22px}
+.question{border-bottom:1px solid var(--line);margin:0}.question:first-child{border-top:1px solid var(--line)}.question summary{list-style:none;display:flex;align-items:center;justify-content:space-between;gap:18px;padding:21px 4px;cursor:pointer}.question summary::-webkit-details-marker{display:none}.question summary:hover{color:var(--cobalt)}.question h3{font-size:16px;line-height:1.75;font-weight:600;margin:0;overflow-wrap:anywhere}.chevron{width:8px;height:8px;border-right:1.5px solid #7587a5;border-bottom:1.5px solid #7587a5;transform:rotate(45deg);flex-shrink:0;margin-right:5px}.question[open] .chevron{transform:rotate(225deg)}.question[open] summary{color:#2448b1}.question[open] .answer{padding:8px 4px 30px}.question .evidence{font-size:14px;color:var(--muted);line-height:1.95;margin-bottom:14px}.question .answer-label{background:var(--soft-blue);color:var(--cobalt);padding:7px 13px;border-radius:5px;font-size:14px;margin:25px 0 14px}.question .follow-label{font-size:14px;border-top:1px dashed var(--line);padding-top:19px;margin:24px 0 10px}.question ul,.question ol{padding-left:26px;margin:0}.question li{padding-left:6px;margin-bottom:13px;line-height:1.9;overflow-wrap:anywhere}.question li:last-child{margin-bottom:0}.question ol li::marker{font-size:14px;font-weight:600;color:var(--cobalt)}.question ul{font-size:14px;color:#42536b;list-style-type:disc}.question ul li{margin-bottom:6px}.question ul li::marker{color:#8397b9}.question hr{display:none}.panel-content:has(.question) .panel-heading{margin-bottom:0}.reading-list .item-lead{font-size:16px;border-top:1px solid var(--line);padding-top:23px;margin-top:25px;margin-bottom:12px;line-height:1.9}.reading-list .item-lead:first-child{border-top:0;padding-top:0;margin-top:0}.reading-list .item-lead strong{display:block;line-height:1.65;margin-bottom:8px}.reading-list p{line-height:1.95}.reading-list hr{border:0;border-top:1px solid var(--line);margin:24px 0}.reading-list hr+p{font-size:14px;color:var(--muted)}
+.panel:has(.question) .panel-heading{margin-bottom:0}.question:first-child{border-top:0}.reader-footer{display:none;justify-content:space-between;align-items:center;gap:12px;font-size:13px;color:var(--muted);padding:2px 2px 0}.reader-footer button{background:transparent;border:0;padding:9px 0;color:#3054a6}.reader-footer button:disabled{color:#a1abbd;cursor:default}.js .reader-footer{display:flex}.skip-link{position:absolute;left:10px;top:-100px;background:#fff;padding:8px 20px;z-index:5}.skip-link:focus{top:10px}[hidden]{display:none!important}
+@media(min-width:1500px){.workspace{gap:46px}.panel{padding:36px 44px}.question h3{font-size:17px}}
+@media(max-width:1000px){.topbar-inner{padding:22px 24px}.workspace{padding:25px 24px 48px;grid-template-columns:206px minmax(0,1fr);gap:24px}.panel{padding:25px 26px}.panel-heading{flex-wrap:wrap}.panel-heading h2{font-size:22px}.title-group h1{font-size:22px}.top-actions button{font-size:12px;padding:7px 11px}.nav-link{font-size:13px}}
+@media(max-width:760px){body{font-size:15px}.topbar-inner{padding:20px;display:block}.top-actions{margin-top:16px;gap:8px}.top-actions button{padding:6px 13px}.title-group h1{font-size:21px}.subtitle{font-size:12px}.page-mark{width:40px;height:47px;font-size:10px}.page-mark span{font-size:18px}.workspace{display:block;padding:18px 16px 35px}.sidebar{position:static;margin:0 -1px 20px}.nav-caption,.sidebar-note{display:none}.nav-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.nav-link{min-height:43px;background:#e9eef7;font-size:12px;border-radius:6px;padding:8px;gap:7px}.nav-icon{width:18px;font-size:15px}.nav-count{font-size:10px}.nav-secondary{padding-top:0;border-top:0;margin-top:6px;display:block}.nav-secondary .nav-link{background:transparent;color:var(--muted);display:inline-flex;min-height:32px}.nav-secondary .nav-link[aria-current="page"]{background:var(--soft-blue);color:var(--cobalt)}.reader-status{font-size:11px;margin-bottom:10px}.panel{padding:23px 21px;border-radius:9px;margin-bottom:16px}.panel-heading{margin-bottom:22px;padding-bottom:17px;gap:12px}.panel-heading h2{font-size:20px}.question summary{padding:18px 0;gap:12px}.question h3{font-size:15px;line-height:1.85}.question .evidence{font-size:13px}.question[open] .answer{padding:3px 0 25px}.question li{padding-left:3px}.question ol,.question ul{padding-left:22px}.question ul{font-size:13px}.reading-list .item-lead{font-size:15px}.panel-content>p{line-height:2}.status-hint{max-width:58%;text-align:right}}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+.panel-content>ul,.panel-content>ol{padding-left:24px;margin:0 0 22px}.panel-content>ul>li,.panel-content>ol>li{padding-left:4px;margin-bottom:12px;overflow-wrap:anywhere}.panel h4{font-size:16px;line-height:1.7;margin:24px 0 14px;color:#1d355b}.panel hr{border:0;border-top:1px solid var(--line);margin:24px 0}.question hr{display:none}
+@media print{body{background:#fff;font-size:11pt;line-height:1.7}.top-actions,.sidebar,.reader-status,.reader-footer,.expand-button,.skip-link{display:none!important}.topbar{border-bottom:1px solid #aaa}.topbar-inner{padding:0 0 15px}.workspace{display:block;padding:0;max-width:none}.panel,.panel[hidden]{display:block!important;border:0;border-radius:0;box-shadow:none;padding:24px 0;margin:0;break-before:page}.panel:first-child{break-before:auto}.panel-heading{margin-bottom:16px}.panel-heading h2{font-size:18pt}.question summary{padding:15px 0}.question h3{font-size:12pt;break-after:avoid}.question .answer{display:block!important}.question .answer-label{background:#f2f2f2}.chevron{display:none}.question{break-inside:auto}.reading-list .item-lead{break-after:avoid}.panel p{orphans:3;widows:3}@page{size:A4;margin:18mm}}
+
+/* EP04: keep the existing reading layout; make interview turns distinct. */
+.workspace{grid-template-columns:236px minmax(0,1fr);gap:32px}
+.nav-marker{flex:0 0 32px;color:#5c6d89;font-size:11px;font-weight:650}
+.nav-link[aria-current="page"] .nav-marker{color:var(--cobalt)}
+.nav-divider{margin-top:10px}
+.panel-context{display:flex;align-items:center;gap:10px;font-size:12px;font-weight:600;color:#365a95;margin-bottom:14px}
+.panel-context span{font-size:11px;font-weight:400;color:var(--muted);border-left:1px solid var(--line);padding-left:10px}
+.panel:has(.question) .panel-heading{margin-bottom:24px}
+.panel-heading{align-items:flex-start;flex-wrap:wrap}
+.panel-heading h2{font-size:23px}
+.panel .source-note{font-size:13px;color:var(--muted);line-height:1.85;margin-bottom:28px}
+.turn{margin:0 0 30px;padding:2px 0 2px 20px;border-left:3px solid #b9c8df}
+.turn.interviewer{border-left-color:var(--cobalt);background:#f3f6fd;padding:16px 20px}
+.turn.coach{border-left-color:#226b62;background:#eff7f5;padding:16px 20px}
+.turn.assisted{border-left-style:dashed;border-left-color:#226b62}
+.turn .role{font-size:13px;font-weight:650;color:#365a95;margin:0 0 13px;line-height:1.7}
+.turn.coach .role,.turn.assisted .role{color:#226b62}
+.turn.candidate:not(.assisted) .role{color:#59677c}
+.turn p{line-height:1.95;margin-bottom:18px}
+.turn p:last-child{margin-bottom:0}
+.question[open] .answer{padding:8px 0 28px}
+.question .turn:last-child{margin-bottom:0}
+.question h3{font-size:16px}
+.question ul{font-size:16px;color:var(--ink)}
+.question .answer>p{margin-bottom:22px;line-height:1.95}
+.question li{margin-bottom:16px}
+.panel-content>p{line-height:1.95}
+.panel-content>p strong,.answer>p strong{font-weight:600}
+.sidebar-note{padding:15px 0;border-top:1px solid var(--line);margin-top:22px}
+@media(max-width:1000px){.workspace{grid-template-columns:196px minmax(0,1fr);gap:24px}.nav-link{padding-left:8px;gap:7px}.panel-heading h2{font-size:22px}}
+@media(max-width:760px){body{font-size:16px}.workspace{display:block}.nav-divider{margin-top:0}.nav-link{font-size:13px;min-height:44px}.nav-marker{flex-basis:26px;font-size:10px}.panel{padding:22px 18px}.panel-heading h2{font-size:21px}.turn{padding-left:13px;margin-bottom:27px}.turn.interviewer,.turn.coach{padding:14px}.turn p{line-height:1.9}.turn .role{font-size:12px}.question h3{font-size:16px}.panel-context{font-size:11px}.top-actions{flex-wrap:wrap}.title-group h1{font-size:23px}}
+@media print{.panel-context{font-size:9pt}.panel-context span{font-size:8pt}.turn{break-inside:auto}.turn .role{break-after:avoid}.panel .source-note{font-size:10pt}.question summary{break-after:avoid}.panel-heading h2{font-size:18pt}.turn p,.question .answer>p{line-height:1.7}.turn.interviewer,.turn.coach{background:transparent}}
+</style></head><body>
+<a class="skip-link" href="#reader">跳转到正文</a>
+<header class="topbar"><div class="topbar-inner"><div class="title-group"><div class="page-mark" aria-hidden="true">面试<span>04</span></div><div><h1>练一场真面试</h1><p class="subtitle">AI B2B 产品增长运营 · 自问自答演示</p></div></div><div class="top-actions"><button type="button" id="print">打印 / 保存 PDF</button><button type="button" id="mode" class="mode-button" aria-pressed="false">阅读全文</button></div></div></header>
+<div class="workspace"><aside class="sidebar"><p class="nav-caption">面试记录与反馈</p><nav class="nav-list" aria-label="阅读目录"><a class="nav-link" href="#panel-0" data-panel="panel-0"><span class="nav-marker">说明</span><span>本轮说明</span></a><a class="nav-link nav-divider" href="#panel-1" data-panel="panel-1"><span class="nav-marker">M01</span><span>介绍与岗位匹配</span></a><a class="nav-link" href="#panel-2" data-panel="panel-2"><span class="nav-marker">M02</span><span>内容运营能力</span></a><a class="nav-link" href="#panel-3" data-panel="panel-3"><span class="nav-marker">M03</span><span>商家需求与取舍</span></a><a class="nav-link" href="#panel-4" data-panel="panel-4"><span class="nav-marker">M04</span><span>互动到咨询</span></a><a class="nav-link" href="#panel-5" data-panel="panel-5"><span class="nav-marker">M05</span><span>首次联系商家</span></a><a class="nav-link" href="#panel-6" data-panel="panel-6"><span class="nav-marker">M06</span><span>协作与资源取舍</span></a><a class="nav-link" href="#panel-7" data-panel="panel-7"><span class="nav-marker">反问</span><span>反问与结束</span></a><a class="nav-link nav-divider" href="#panel-8" data-panel="panel-8"><span class="nav-marker">反馈</span><span>结束反馈</span></a><a class="nav-link" href="#panel-9" data-panel="panel-9"><span class="nav-marker">改进</span><span>回答改进</span></a><a class="nav-link" href="#panel-10" data-panel="panel-10"><span class="nav-marker">重练</span><span>下一轮练习</span></a></nav><p class="sidebar-note">6 道主问题 · 7 次追问<br>含暂停提示与提示后练习<br><br>此页展示已生成的对话。<br>AI 台词不代表本人真实回答。</p></aside>
+<main class="reader" id="reader"><div class="reader-status"><span id="chapter-label">按模块阅读</span><span class="status-hint">原回答保留 · 追问可展开</span></div><article class="panel" id="panel-0" aria-labelledby="heading-0"><div class="panel-context">AI 自问自答演示<span>非本人作答</span></div><div class="panel-heading"><h2 id="heading-0" tabindex="-1">本轮说明</h2></div><div class="panel-content"><p class=""><strong>AI 自问自答演示｜不是用户真实作答。</strong>面试官与候选人的台词均由 AI 编写，参考上一期简历、目标 JD 和 interview-q 题单。以下反馈只针对演示文本，不代表用户本人能力或目标公司的评价。</p>
+<p class=""><strong>目标岗位：</strong>某 AI 公司 · AI B2B 产品增长运营实习生。岗位信息来自用户提供的截图，未核实是否仍在招聘。</p>
+<p class=""><strong>候选人设定：</strong>有 AI 产品实习、校园组织和个人项目经验，能讲出一些方法；内容增长和外贸客户开发的证据还没有整理充分。回答保留口语和不确定性，不按资深运营负责人的标准写成满分稿。</p>
+<p class=""><strong>素材边界：</strong>公开稿基于既有演示改编，名称和成果数值已泛化或替换，不对应真实个人或公司业绩。「求职辅助工具」「小店预点单」及相关简历陈述有原材料依据；回答措辞、求职动机、情景方案和演示中的短板属于合成内容。涉及“我没统计”“我会先做什么”的台词，不能当作用户已确认的事实。</p>
+<p class=""><strong>本轮安排：</strong>中文普通业务面，6 道主问题、7 次追问、1 次暂停求提示和提示后重答，最后进入候选人反问与统一反馈。不测量真实时长、语速、语气或临场紧张程度。</p>
+<p class=""><strong>阅读方式：</strong>先看逐题对话，再看结束反馈。页面中的“展开”与“阅读全文”用于浏览已生成记录；实时模拟需在 AI 对话中继续。</p></div></article><article class="panel" id="panel-1" aria-labelledby="heading-1"><div class="panel-context">AI 自问自答演示<span>非本人作答</span></div><div class="panel-heading"><h2 id="heading-1" tabindex="-1">M01｜介绍自己，说明岗位匹配</h2><button type="button" class="expand-button" data-expand>展开本组全部</button></div><div class="panel-content"><p class="source-note"><strong>本题来源：</strong>上一期 Q01 的求职动机方向；JD 要求理解 AI 产品、内容运营和 B 端用户开发。</p>
+<div class="turn interviewer"><p class="role">🎤 面试官｜主问题</p>
+<p class="">请用一段简短的自我介绍，说明你为什么适合这份 AI B2B 产品增长运营实习。</p>
+</div>
+<div class="turn candidate"><p class="role">🎓 候选人｜模拟回答</p>
+<p class="">面试官您好，我目前是硕士阶段，之前主要做 AI 产品相关的实习，也自己做了一个叫「求职辅助工具」的求职和留学辅助工具。这个项目除了开发，我也接触了小红书、抖音上的宣传，所以想进一步了解产品做出来以后，怎么让用户知道并且愿意用。</p>
+<p class="">我觉得我的优势是对 AI 工具比较熟悉，理解产品功能会快一点，也有把需求落成东西的经验。增长这块我不能说已经很熟练，但我挺想做离用户更近的事情。所以看到这个岗位既有内容，也会接触商家，我觉得比较适合我继续学。</p>
+</div>
+<details class="question"><summary><h3>追问 1｜从兴趣转到日常工作</h3><span class="chevron" aria-hidden="true"></span></summary><div class="answer"><div class="turn interviewer"><p class="role">🎤 面试官｜追问</p>
+<p class="">你提到“离用户更近”。如果日常大部分时间是做内容和跟进私信，而不是设计产品，你会怎么判断自己是否适应？</p>
+</div>
+<div class="turn candidate"><p class="role">🎓 候选人｜模拟回答</p>
+<p class="">我应该能接受，但如果说我现在就特别确定，也不太真实。做自己的项目时，我会比较想先把功能做完，内容和宣传有时候会往后放。</p>
+<p class="">如果入职，我想先按团队的节奏完整做一轮，从选题到回复咨询都参与，看自己能不能持续做下去。但我现在对每天需要跟进多少客户还没什么概念，可能要先了解一下工作量。</p>
+</div></div></details></div></article><article class="panel" id="panel-2" aria-labelledby="heading-2"><div class="panel-context">AI 自问自答演示<span>非本人作答</span></div><div class="panel-heading"><h2 id="heading-2" tabindex="-1">M02｜你的内容运营能力怎么样</h2><button type="button" class="expand-button" data-expand>展开本组全部</button></div><div class="panel-content"><p class="source-note"><strong>本题来源：</strong>上一期 C01 能力自评题及 Q02 内容案例题；本题检查能力边界，不把简历中的项目总成果直接归因于内容渠道。</p>
+<div class="turn interviewer"><p class="role">🎤 面试官｜主问题</p>
+<p class="">你觉得自己的内容运营能力怎么样？</p>
+</div>
+<div class="turn candidate"><p class="role">🎓 候选人｜模拟回答</p>
+<p class="">我觉得算有接触，但还不到能独立把一个账号做得很好的程度。比较有把握的是理解工具能解决什么问题，然后把使用过程讲清楚。我自己做「求职辅助工具」，所以功能和用户会在哪一步卡住，我相对熟悉。</p>
+<p class="">不过如果让我总结哪种选题一定更容易涨粉，我现在还说不太出来。做内容时我可能比较容易站在产品功能的角度，想着把功能展示全，至于用户为什么会停下来点开，这块我还需要多练。</p>
+</div>
+<details class="question"><summary><h3>追问 1｜把自评落到具体选题</h3><span class="chevron" aria-hidden="true"></span></summary><div class="answer"><div class="turn interviewer"><p class="role">🎤 面试官｜追问</p>
+<p class="">如果现在为「求职辅助工具」写一条内容，你会选什么题目？</p>
+</div>
+<div class="turn candidate"><p class="role">🎓 候选人｜模拟回答</p>
+<p class="">我第一反应可能是“一个 AI 工具帮你搞定求职准备”，里面演示拆 JD、生成面试题这些功能。嗯，这样说好像确实有点大，用户可能也不知道跟自己有什么关系。</p>
+<p class="">要缩小的话，我会选“面试被问你的内容运营能力怎么样，怎么回答”。就从这个问题开始，展示它怎么结合经历拆回答，而不是先介绍平台。这个是我现在想到的选题，不是已经发过并验证效果的案例。</p>
+</div></div></details>
+<details class="question"><summary><h3>追问 2｜追到成果的来源</h3><span class="chevron" aria-hidden="true"></span></summary><div class="answer"><div class="turn interviewer"><p class="role">🎤 面试官｜追问</p>
+<p class="">简历里写了 200 多位内测用户，你能说清其中有多少是内容带来的吗？</p>
+</div>
+<div class="turn candidate"><p class="role">🎓 候选人｜模拟回答</p>
+<p class="">这个我现在给不出一个可靠的数。简历写的是项目整体的内测用户，不能直接说都是小红书或者抖音带来的。</p>
+<p class="">如果要回答这个问题，我得回去查当时的报名记录和渠道信息。假如以前没有分渠道记录，现在再让用户回忆也未必准。我能确定的是有做宣传这件事，但它贡献了多少，我这次没有准备好。</p>
+</div></div></details></div></article><article class="panel" id="panel-3" aria-labelledby="heading-3"><div class="panel-context">AI 自问自答演示<span>非本人作答</span></div><div class="panel-heading"><h2 id="heading-3" tabindex="-1">M03｜把产品经验迁移到商家需求</h2><button type="button" class="expand-button" data-expand>展开本组全部</button></div><div class="panel-content"><p class="source-note"><strong>本题来源：</strong>上一期 Q05 的用户需求与产品取舍方向；使用简历中的「小店预点单」项目。追问中的外贸场景是情景讨论。</p>
+<div class="turn interviewer"><p class="role">🎤 面试官｜主问题</p>
+<p class="">讲一个你根据用户的实际情况，主动把方案做简单的例子。</p>
+</div>
+<div class="turn candidate"><p class="role">🎓 候选人｜模拟回答</p>
+<p class="">我会讲「小店预点单」这个本地小店预点单工具。它面对的是小店老板，店里空间比较小，高峰期出餐又比较忙，老板也不一定愿意学一个复杂系统。</p>
+<p class="">所以我没有做完整的点餐平台，把登录、支付、库存这些先去掉了，用问卷、消息工具和表格把预点单、订单同步、到店核销串起来。简历里写的是三天把 MVP 落了地。</p>
+<p class="">我觉得这件事比较有用的地方，是没有为了展示技术把系统做大。不过如果问到底节省了多少出餐时间，我没有在这次准备里拿出对应的记录，这个结果不能只凭感觉说。</p>
+</div>
+<details class="question"><summary><h3>追问 1｜辨认经验的适用边界</h3><span class="chevron" aria-hidden="true"></span></summary><div class="answer"><div class="turn interviewer"><p class="role">🎤 面试官｜追问</p>
+<p class="">这段经验放到外贸商家的 AI 产品上，哪一部分不能直接照搬？</p>
+</div>
+<div class="turn candidate"><p class="role">🎓 候选人｜模拟回答</p>
+<p class="">不能直接认为外贸商家也只需要一个很简单的工具。小店的问题我能比较直接地看到，但外贸可能有报价、客户跟进、不同语言这些流程，我还没有具体做过。</p>
+<p class="">我能迁移的是先看他现在怎么做、哪一步最麻烦，再决定产品怎么讲、怎么试。但外贸行业的流程和付费习惯我需要重新了解。比如我刚说的报价，也只是举个可能的场景，不代表这个产品就在解决报价问题。</p>
+</div></div></details></div></article><article class="panel" id="panel-4" aria-labelledby="heading-4"><div class="panel-context">AI 自问自答演示<span>非本人作答</span></div><div class="panel-heading"><h2 id="heading-4" tabindex="-1">M04｜有互动，为什么没有咨询</h2><button type="button" class="expand-button" data-expand>展开本组全部</button></div><div class="panel-content"><p class="source-note"><strong>本题来源：</strong>上一期 S02 的内容到线索转化情景题。数字均为面试官提供的假设练习条件，不是用户真实运营数据。</p>
+<div class="turn interviewer"><p class="role">🎤 面试官｜主问题</p>
+<p class="">假设一条内容有 5,000 次浏览、200 次点赞，但没有收到商家咨询，你会先检查什么？</p>
+</div>
+<div class="turn candidate"><p class="role">🎓 候选人｜模拟回答</p>
+<p class="">我可能先看标题和结尾有没有引导用户来咨询，再看评论里大家在问什么。也有可能大家只是觉得这个 AI 功能挺新奇，但是没有真的使用需求。</p>
+<p class="">200 个赞看起来不算少，我第一反应会觉得内容还可以，可能转化入口没有做好。但我也不确定是不是应该先跟账号平时的表现比一下。</p>
+</div>
+<details class="question"><summary><h3>追问 1｜先检查一个判断</h3><span class="chevron" aria-hidden="true"></span></summary><div class="answer"><div class="turn interviewer"><p class="role">🎤 面试官｜追问</p>
+<p class="">只凭这 200 次点赞，你怎么确认点赞的人是我们想找的外贸商家？</p>
+</div>
+<div class="turn candidate"><p class="role">🎓 候选人｜请求暂停与提示（模拟）</p>
+<p class="">那我其实确认不了。我会想到点进他们的主页看，但也不知道这样有没有意义。先暂停一下，可以给我一点思路吗？先别直接给完整答案。</p>
+</div>
+<div class="turn coach"><p class="role">🧭 教练｜暂停模拟，提供一个提示</p>
+<p class="">先把“内容有人喜欢”和“内容触达了目标客户”分开。你现在最缺的是受众信息。可以想一个成本不高的验证动作，但公开主页只能提供线索，不能据此确认每个人的身份。</p>
+</div>
+<div class="turn candidate assisted"><p class="role">🎓 候选人｜提示后练习（模拟）</p>
+<p class="">好，继续。我会先看有没有账号后台能提供的受众信息，再抽样看评论里的问题，是在聊工具好不好玩，还是在问某个业务怎么做。主页也可以看一点，但不能看完就说这些人一定是商家。</p>
+<p class="">如果这些信息还不够，我会做一条更具体的外贸使用场景内容，看有没有人提出实际工作里的问题。不过我现在还没想好要观察多长时间、怎样才算有效咨询，这部分需要再补。</p>
+</div>
+<div class="turn interviewer"><p class="role">🎤 面试官｜回到模拟</p>
+<p class="">这部分先到这里，我们进入客户沟通的场景。</p>
+</div></div></details></div></article><article class="panel" id="panel-5" aria-labelledby="heading-5"><div class="panel-context">AI 自问自答演示<span>非本人作答</span></div><div class="panel-heading"><h2 id="heading-5" tabindex="-1">M05｜第一次联系潜在商家</h2><button type="button" class="expand-button" data-expand>展开本组全部</button></div><div class="panel-content"><p class="source-note"><strong>本题来源：</strong>上一期 Q04 / S03 的商家开发方向；JD 明确涉及评论、私信及社群获客。以下全部是拟开展的沟通方案。</p>
+<div class="turn interviewer"><p class="role">🎤 面试官｜主问题</p>
+<p class="">假设有位外贸商家在评论区说“每天回复重复询盘很费时间”，你第一次私信会怎么开头？</p>
+</div>
+<div class="turn candidate"><p class="role">🎓 候选人｜模拟回答</p>
+<p class="">我可能会说：“您好，看到您说回复询盘比较费时间，我们在做一款 AI 工具，想了解一下您现在是怎么处理的，有没有兴趣聊一聊？”</p>
+<p class="">但这样好像还是有点像广告。我会担心他根本不回，不过具体怎么聊得更自然，我确实没有太多外贸客户的经验。我不想一上来就把一大段产品介绍发过去。</p>
+</div>
+<details class="question"><summary><h3>追问 1｜应对“不想换工具”</h3><span class="chevron" aria-hidden="true"></span></summary><div class="answer"><div class="turn interviewer"><p class="role">🎤 面试官｜追问</p>
+<p class="">如果对方回复“我现在的工具也能用，不想换”，你下一句会怎么接？</p>
+</div>
+<div class="turn candidate"><p class="role">🎓 候选人｜模拟回答</p>
+<p class="">我可能会说：“理解，您已经有顺手的工具了。我想确认一下，您说的重复回复，是现在这个工具还没帮上忙的部分吗？”</p>
+<p class="">如果他愿意说，我再判断产品是不是真的适合；也可能他只是吐槽一下，没有换工具的需求。要是他明确不想继续，我就先停，不一直追着发。我觉得我能想到的是先问清楚，但怎么把后面试用跟起来，我还需要实际练习。</p>
+</div></div></details></div></article><article class="panel" id="panel-6" aria-labelledby="heading-6"><div class="panel-context">AI 自问自答演示<span>非本人作答</span></div><div class="panel-heading"><h2 id="heading-6" tabindex="-1">M06｜资源有限时怎么推进</h2><button type="button" class="expand-button" data-expand>展开本组全部</button></div><div class="panel-content"><p class="source-note"><strong>本题来源：</strong>JD 的自主推进、客户反馈与团队协作要求；这是新编情景题。团队偏好、工作安排均为假设。</p>
+<div class="turn interviewer"><p class="role">🎤 面试官｜主问题</p>
+<p class="">假设团队希望这周连续发产品功能介绍，但你认为应该先做一条客户场景内容，而且时间只够完成一条，你会怎么推进？</p>
+</div>
+<div class="turn candidate"><p class="role">🎓 候选人｜模拟回答</p>
+<p class="">我会先问一下团队为什么想发功能介绍，是最近上线了新功能，还是已经有客户在问。如果有明确原因，我可能先按团队的想法做，毕竟我刚来不一定了解全。</p>
+<p class="">但我也会把场景内容的想法说出来，找几条同类内容或者客户问题作为依据。只是如果对方还是坚持，我可能会先做功能介绍。我现在还没想好怎么在不耽误进度的情况下把自己的判断验证掉。</p>
+</div>
+<details class="question"><summary><h3>追问 1｜保留一个可验证的动作</h3><span class="chevron" aria-hidden="true"></span></summary><div class="answer"><div class="turn interviewer"><p class="role">🎤 面试官｜追问</p>
+<p class="">如果最后决定做功能介绍，你会提出哪一个具体调整来保留你的判断？</p>
+</div>
+<div class="turn candidate"><p class="role">🎓 候选人｜模拟回答</p>
+<p class="">那我会争取把开头换成一个真实的客户问题，后面再演示功能。这样还是介绍产品，但观众先知道这个功能跟自己有什么关系。</p>
+<p class="">不过我不能说这样肯定效果更好。我会先把两个开头写出来，让负责内容的同事看一下。如果这周只能发一个版本，就先记录评论里有没有出现对应的业务问题；这只能算一个小验证，不能因为结果好就说一定是开头带来的。</p>
+</div></div></details></div></article><article class="panel" id="panel-7" aria-labelledby="heading-7"><div class="panel-context">AI 自问自答演示<span>非本人作答</span></div><div class="panel-heading"><h2 id="heading-7" tabindex="-1">候选人反问与结束</h2></div><div class="panel-content"><div class="turn interviewer"><p class="role">🎤 面试官｜反问环节</p>
+<p class="">这轮主要问题先到这里，你有什么想进一步了解的？</p>
+</div>
+<div class="turn candidate"><p class="role">🎓 候选人｜模拟反问</p>
+<p class="">我想了解，如果入职，前一个月最希望实习生先把哪件事做起来？因为 JD 里有内容，也有主动找商家，我想知道一开始主要会偏哪边。</p>
+</div>
+<div class="turn interviewer"><p class="role">🎤 面试官｜演示说明</p>
+<p class="">这个问题能帮助你确认工作优先级。不过现有 JD 没有给出团队当前阶段，我们不能替真实团队编一个答案。正式面试时，应由对方回答。</p>
+</div>
+<div class="turn candidate"><p class="role">🎓 候选人｜结束指令（模拟）</p>
+<p class="">好，这轮先结束吧。我想先看一下哪些回答最需要补。</p>
+</div>
+<div class="turn coach"><p class="role">🧭 教练｜结束模拟</p>
+<p class="">本轮结束。下面统一回看这段演示中的回答，先指出有证据的表现，再列最值得重练的地方。M04 看过提示后的回答会单独说明，不当作独立作答的表现。</p>
+</div></div></article><article class="panel" id="panel-8" aria-labelledby="heading-8"><div class="panel-context">AI 自问自答演示<span>非本人作答</span></div><div class="panel-heading"><h2 id="heading-8" tabindex="-1">结束反馈｜只评价这段演示</h2><button type="button" class="expand-button" data-expand>展开本组全部</button></div><div class="panel-content"><p class=""><strong>总体观察：</strong>这位合成候选人能讲出产品视角和用户意识，也愿意承认信息不够；但还没有用具体内容作品和渠道数据证明自己能独立完成增长工作。追问后有局部调整，仍留下了业务定义和执行细节，不是每题都被提示成标准答案。</p>
+<p class=""><strong>注意：</strong>这是一段为展示流程而编写的对话。下面的“已体现”“部分体现”仅指台词展示了什么，不能证明用户具有或缺少对应能力。</p>
+<details class="question"><summary><h3>M01｜岗位动机：部分体现</h3><span class="chevron" aria-hidden="true"></span></summary><div class="answer"><p class=""><strong>回答片段：</strong>“我挺想做离用户更近的事情。”追问后补充：“内容和宣传有时候会往后放。”</p>
+<p class=""><strong>能看到什么：</strong>候选人理解产品之外还有用户触达，也没有回避重复执行工作的适应问题。</p>
+<p class=""><strong>还缺什么：</strong>“想学”与“能贡献什么”之间仍隔着一个具体例子。当前表达不足以说明自己已经适应日常内容和私信跟进；这是本段证据不足，不是据此判定不适合运营。</p>
+<p class=""><strong>下一次怎么练：</strong>用一个确实做过的用户触达动作说明愿意投入的原因，再讲目前能承担的环节。不要把“我会学习”当作全部匹配依据。</p></div></details>
+<details class="question"><summary><h3>M02｜内容能力：自评清楚，成果证据不足</h3><span class="chevron" aria-hidden="true"></span></summary><div class="answer"><p class=""><strong>回答片段：</strong>“做内容时我可能比较容易站在产品功能的角度。”以及：“简历写的是项目整体的内测用户，不能直接说都是小红书或者抖音带来的。”</p>
+<p class=""><strong>能看到什么：</strong>候选人能区分产品表达与吸引用户注意，也没有把项目的 200 多位用户包装成内容获客成绩。</p>
+<p class=""><strong>还缺什么：</strong>提出了一个新选题，却没有展示已发布作品、本人制作过程、反馈记录。新选题能观察思路，不能证明历史运营效果。</p>
+<p class=""><strong>下一次怎么练：</strong>准备一份真实内容原稿，讲清“为什么选它—自己做了哪步—能确认的反馈—下一次改什么”。查不到渠道归因时直接保留未知。</p></div></details>
+<details class="question"><summary><h3>M03｜需求理解：本轮相对完整的一题</h3><span class="chevron" aria-hidden="true"></span></summary><div class="answer"><p class=""><strong>回答片段：</strong>“把登录、支付、库存这些先去掉了。”以及：“不能直接认为外贸商家也只需要一个很简单的工具。”</p>
+<p class=""><strong>能看到什么：</strong>围绕小店使用条件解释了产品取舍，并能指出经验迁移的边界。回答有具体对象和动作，不只是“用户第一”的表态。</p>
+<p class=""><strong>还缺什么：</strong>没有展示使用效果记录，所以结论只能落在方案与取舍较清楚，不能进一步断言已经证明效率提升或商家增长。</p>
+<p class=""><strong>下一次怎么练：</strong>如果有真实用户反馈，选一条说明这个取舍是否奏效；没有就说明目前只验证到哪一步。</p></div></details>
+<details class="question"><summary><h3>M04｜数据判断：需拆开初答与提示后回答</h3><span class="chevron" aria-hidden="true"></span></summary><div class="answer"><p class=""><strong>未接受提示时：</strong>“200 个赞看起来不算少……可能转化入口没有做好。”这个判断没有对照账号基准，也没有确认受众是否是目标商家。</p>
+<p class=""><strong>提示后：</strong>“这部分需要再补”指向观察周期和有效咨询的定义。候选人开始检查受众，但这条思路受到教练提示，不能记为独立完成漏斗诊断。</p>
+<p class=""><strong>当前结论：</strong>这段初答尚不足以支持“能独立定位转化问题”。提示后的调整展示了理解方向，仍缺指标定义和执行条件。</p>
+<p class=""><strong>下一次怎么练：</strong>换一道没有提示的新情景。先说最缺哪类信息，再选一个验证动作，并说明结果出现或没出现时各怎么判断。</p></div></details>
+<details class="question"><summary><h3>M05｜客户沟通：方向合理，尚未演示后续推进</h3><span class="chevron" aria-hidden="true"></span></summary><div class="answer"><p class=""><strong>回答片段：</strong>“是现在这个工具还没帮上忙的部分吗？”以及：“要是他明确不想继续，我就先停。”</p>
+<p class=""><strong>能看到什么：</strong>没有直接承诺产品一定解决问题，也没有把拒绝当作必须突破的障碍。后续问题开始围绕真实需求。</p>
+<p class=""><strong>还缺什么：</strong>开场仍偏通用产品推介；从了解需求到演示、试用的下一步没有展开。没有真实商家互动记录，因此不能据此评估销售转化能力。</p>
+<p class=""><strong>下一次怎么练：</strong>模拟对方愿意继续聊的分支，练一个自然的下一步邀请；先确认产品适用性，再提出范围清楚、对方容易接受的试用动作。</p></div></details>
+<details class="question"><summary><h3>M06｜协作推进：有动作，判断依据仍需加强</h3><span class="chevron" aria-hidden="true"></span></summary><div class="answer"><p class=""><strong>回答片段：</strong>“把开头换成一个真实的客户问题，后面再演示功能。”以及：“不能因为结果好就说一定是开头带来的。”</p>
+<p class=""><strong>能看到什么：</strong>从初答里的“先按团队想法做”，推进到一个不增加内容数量的具体调整，也意识到单次发布无法做严格归因。</p>
+<p class=""><strong>还缺什么：</strong>没有明确如何跟团队约定本周目标、谁确认内容、什么时候复盘。这是一道情景回答，不能替代真实跨团队推动案例。</p>
+<p class=""><strong>下一次怎么练：</strong>把“我会沟通”缩成三个具体安排：先对齐一个目标、拿出可比较的稿件、约定一个回看时间。实际面试只讲自己确实会做或做过的动作。</p></div></details>
+<details class="question"><summary><h3>本轮未观察的内容</h3><span class="chevron" aria-hidden="true"></span></summary><div class="answer"><p class=""><strong>未观察：</strong>实际内容制作水平、视频号操作、真实商家谈判与转化、独立的数据分析操作、英文口头沟通、可到岗安排、语速和临场状态。未覆盖不等于能力差；需要另外的作品、实际练习或本人说明。</p></div></details></div></article><article class="panel" id="panel-9" aria-labelledby="heading-9"><div class="panel-context">AI 自问自答演示<span>非本人作答</span></div><div class="panel-heading"><h2 id="heading-9" tabindex="-1">回答改进｜保留学生的表达</h2><button type="button" class="expand-button" data-expand>展开本组全部</button></div><div class="panel-content"><p class=""><strong>以下是教练提供的练习稿，不是原始回答。</strong>只重组已有材料或通用方法，不添加客户成交、爆款内容、团队冲突或新成果。真实使用前，需由本人核对是否符合经历。</p>
+<details class="question"><summary><h3>M01｜少说一句“想学习”，补一层贡献与边界</h3><span class="chevron" aria-hidden="true"></span></summary><div class="answer"><p class=""><strong>练习稿：</strong>“我过去主要做 AI 产品，也独立做过「求职辅助工具」。这些经历让我比较熟悉怎么理解功能、拆用户流程。我想试试增长运营，是想把产品怎么触达用户这一段补起来。现在我能拿来支撑的，主要还是产品和项目经验；内容效果和商家开发这部分，我还需要用更具体的作品、过程来说明。我愿意从岗位实际需要的工作开始做，也希望了解团队目前最缺的是内容还是客户跟进。”</p>
+<p class=""><strong>本人需核对：</strong>动机是否真实；是否愿意承担相应日常工作。不能把这段示范当成已经确认的个人意愿。</p></div></details>
+<details class="question"><summary><h3>M02｜允许说“有一点基础”，但要能拿出一份作品</h3><span class="chevron" aria-hidden="true"></span></summary><div class="answer"><p class=""><strong>练习结构：</strong>“我比较有把握的是【本人能确认的环节】，还不熟的是【真实边界】。以【真实作品】为例，我负责了【具体动作】，当时这样做是因为【真实理由】。目前能确认的反馈是【已有证据】；渠道转化如果没有记录，我就不归因。”</p>
+<p class=""><strong>本人需补充：</strong>一份可展示的原稿或成稿、本人负责部分、发布背景和可核实反馈。缺这些材料时，这道题仍然没有完整的事实答案。</p></div></details>
+<details class="question"><summary><h3>M04｜先说不确定什么，再说准备查什么</h3><span class="chevron" aria-hidden="true"></span></summary><div class="answer"><p class=""><strong>练习稿：</strong>“只看浏览和点赞，我还不能判断内容有没有带来合适的人。我会先检查可获得的受众信息和评论问题，看看是否出现目标商家的业务需求；公开主页只能作为线索。受众如果比较匹配，再检查用户是不是看得到并愿意走咨询入口。有效咨询要先和团队定口径，比如是否有相关业务和明确问题，这只是一个待对齐的定义。没有这些信息前，我不会先认定是标题、产品或者私信入口出了问题。”</p>
+<p class=""><strong>使用边界：</strong>这是提示后的练习稿。下一轮应换题独立作答，观察能否自行提出信息需求，而不只是重复这段话。</p></div></details></div></article><article class="panel" id="panel-10" aria-labelledby="heading-10"><div class="panel-context">AI 自问自答演示<span>非本人作答</span></div><div class="panel-heading"><h2 id="heading-10" tabindex="-1">下一轮练习与流程结论</h2><button type="button" class="expand-button" data-expand>展开本组全部</button></div><div class="panel-content">
+<details class="question"><summary><h3>最值得先做的三件事</h3><span class="chevron" aria-hidden="true"></span></summary><div class="answer"><ol>
+<li><strong>准备一份真实内容案例。</strong>原稿、本人动作、选题理由、已有反馈放在一起；没有渠道数据就说明没有，不补写成绩。完成后重练 M02。</li>
+<li><strong>独立练一次转化诊断。</strong>换成“咨询不少但没人试用”的情景，先不看提示；说出优先查的一个信息和下一步动作。观察能否迁移 M04 的方法。</li>
+<li><strong>继续商家沟通。</strong>沿着 M05 练对方愿意聊的分支，只练一次需求确认和下一步邀请。不要预设一定成交，也不要无限追问拒绝的客户。</li>
+</ol></div></details>
+<details class="question"><summary><h3>这次演示对 Skill 步骤的启发</h3><span class="chevron" aria-hidden="true"></span></summary><div class="answer"><ul>
+<li>每次一个主要问题；追问必须接住刚才的具体说法。例如 M04 追问的是“点赞的人是不是商家”，而不是突然切到无关题库。</li>
+<li>回答有基础时保留优点；像 M03 能说清取舍就适时换题，不用每题都把候选人问倒。</li>
+<li>数据不清时记录未知；M02 不因缺少归因数字就编出“内容带来 200 多位用户”。</li>
+<li>用户求提示时先暂停；M04 的辅导内容只给一个方向，随后标记提示后练习，结束时分开评价。</li>
+<li>统一反馈引用回答片段；不把简历漂亮、回答长或表达诚恳直接换算成高分。</li>
+<li>自问自答是单独的演示模式。正常模拟仍然等待用户回答，不能因为本次授权演示就自动替未来用户作答。</li>
+</ul></div></details>
+<details class="question"><summary><h3>验证范围</h3><span class="chevron" aria-hidden="true"></span></summary><div class="answer"><p class="">本次完成的是 AI 编写的流程样例及 HTML 展示检查。它能供用户评审问题、追问方式、反馈和可读性；没有真实用户的独立作答，也没有证明 mock-interview 后端会话逻辑已经实现或通过真实接口验证。</p>
+<p class="">后续编写 Skill 时，重点保存当前题号、已发生的问答、是否获得提示、覆盖的能力、暂停/结束状态和来源类型；报告只引用这些已有记录。代码修改、打包和发布仍在后续步骤。</p></div></details></div></article><div class="reader-footer"><button type="button" id="previous">上一模块</button><span id="position" aria-live="polite"></span><button type="button" id="next">下一模块</button></div></main></div><script>(() => {
+  const panels = [...document.querySelectorAll('.panel')];
+  const links = [...document.querySelectorAll('[data-panel]')];
+  const sequence = links.map(link => link.dataset.panel);
+  const modeButton = document.querySelector('#mode');
+  const label = document.querySelector('#chapter-label');
+  const position = document.querySelector('#position');
+  const initial = document.querySelector('[data-initial]')?.dataset.panel || sequence[0];
+  let current = sequence.includes(location.hash.slice(1)) ? location.hash.slice(1) : initial;
+  let all = false;
+  function updateUI() {
+    panels.forEach(panel => { panel.hidden = !all && panel.id !== current; });
+    links.forEach(link => {
+      if (link.dataset.panel === current) link.setAttribute('aria-current','page');
+      else link.removeAttribute('aria-current');
+    });
+    label.textContent = all ? '阅读全文' : '按模块阅读';
+    modeButton.textContent = all ? '返回分模块' : '阅读全文';
+    modeButton.setAttribute('aria-pressed', String(all));
+    position.textContent = all ? `全部 ${sequence.length} 个模块` : `${sequence.indexOf(current) + 1} / ${sequence.length}`;
+    document.querySelector('#previous').disabled = all || sequence.indexOf(current) === 0;
+    document.querySelector('#next').disabled = all || sequence.indexOf(current) === sequence.length - 1;
+  }
+  function select(id, focus = true) {
+    if (!sequence.includes(id)) return;
+    if (all) savedOpen.forEach(([q,open]) => {q.open=open;});
+    all = false; current = id;
+    updateUI();
+    try { history.replaceState(null,'','#'+id); } catch { /* sandboxed preview */ }
+    if (focus) {
+      document.querySelector('#'+id+' h2').focus({preventScroll:true});
+      document.querySelector('.reader').scrollIntoView({block:'start'});
+    }
+  }
+  links.forEach(link => link.addEventListener('click', event => {
+    event.preventDefault(); select(link.dataset.panel);
+  }));
+  window.addEventListener('hashchange', () => select(location.hash.slice(1)));
+  document.querySelector('#previous').addEventListener('click', () => select(sequence[sequence.indexOf(current)-1]));
+  document.querySelector('#next').addEventListener('click', () => select(sequence[sequence.indexOf(current)+1]));
+  document.querySelectorAll('[data-expand]').forEach(button => {
+    const panel = button.closest('.panel');
+    const questions = [...panel.querySelectorAll('.question')];
+    const sync = () => {
+      const expanded = questions.every(q => q.open);
+      button.textContent = expanded ? '收起本组全部' : '展开本组全部';
+      button.setAttribute('aria-expanded',String(expanded));
+    };
+    button.addEventListener('click', () => {
+      const open = !questions.every(q => q.open);
+      questions.forEach(q => {q.open = open;}); sync();
+    });
+    questions.forEach(q => q.addEventListener('toggle', sync));
+    sync();
+  });
+  let savedOpen = [];
+  modeButton.addEventListener('click', () => {
+    all = !all;
+    if(all) {
+      savedOpen = panels.flatMap(p => [...p.querySelectorAll('details')]).map(q => [q,q.open]);
+      savedOpen.forEach(([q]) => {q.open = true;});
+    } else {
+      savedOpen.forEach(([q,open]) => {q.open=open;});
+    }
+    updateUI();
+    document.querySelector('.reader').scrollIntoView({block:'start'});
+  });
+  let printState;
+  window.addEventListener('beforeprint', () => {
+    printState = [...document.querySelectorAll('details')].map(q=>[q,q.open]);
+    printState.forEach(([q]) => {q.open=true;});
+  });
+  window.addEventListener('afterprint', () => printState?.forEach(([q,open])=>{q.open=open;}));
+  document.querySelector('#print').addEventListener('click', () => window.print());
+  updateUI();
+  document.documentElement.classList.add('js');
+})();
+</script></body></html>
