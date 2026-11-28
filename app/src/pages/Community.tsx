@@ -166,7 +166,7 @@ export function Community() {
                 {[
                   ['运行工具拿到结果', '任何一次成功运行都可以发'],
                   ['在结果卡片点「发布经验帖」', '自动带上用到的工具和结果摘要'],
-                  ['补充经历后发布', '每天第一篇送 30 积分'],
+                  ['补充经历后发布', stats ? (stats.post_reward > 0 ? `每天第一篇送 ${stats.post_reward} 积分` : '当前无发帖积分奖励') : '分享你的实际经历与结果'],
                 ].map(([t, d], i) => (
                   <li key={t} className="flex gap-2.5">
                     <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-gradient-to-br from-water-400 to-water-600 text-[10px] font-bold text-white">
@@ -202,7 +202,7 @@ export function Community() {
 
         {/* 底部数据 */}
         <div className="mt-10">
-          <SectionTitle title="社区在发生什么" sub="每一次结果都可以变成别人的参考" />
+          <SectionTitle title="社区在发生什么" sub="帖子和关联工具含官方示例；浏览、获赞不计示例基数" />
           <div className="grid gap-4 sm:grid-cols-4">
             {[
               ['累计帖子', stats?.posts ?? 0, '篇'],

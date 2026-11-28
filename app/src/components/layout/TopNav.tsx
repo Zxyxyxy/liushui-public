@@ -6,15 +6,15 @@ import { useAuth } from '../../store/AuthContext'
 import { CountUp, Drop } from '../water/Water'
 import { Modal } from '../ui/Ui'
 import { fetchPrefs, setDigestOff } from '../../lib/api'
+import { WalletServices } from '../WalletServices'
 
-// 「工作台」进上次用的那个场景（/workspace 负责跳转），四个场景在工作台里用标签页切换；
-// 任何一个场景页（/s/...）都算在工作台下面，导航上点亮它
+// 「进展」里按场景查看对话、目标、日程和结果
 const NAV = [
   { to: '/', label: '首页' },
-  { to: '/workspace', label: '工作台', match: '/s/' },
+  { to: '/workspace', label: '进展' },
   { to: '/market', label: '找工具' },
   { to: '/community', label: '社区' },
-  { to: '/creator', label: '创作中心' },
+  { to: '/creator', label: '创作中心 · 待开放' },
 ]
 
 export function TopNav() {
@@ -36,8 +36,6 @@ export function TopNav() {
   const [sugOpen, setSugOpen] = useState(false)
   const nav = useNavigate()
   const loc = useLocation()
-  const lit = (n: (typeof NAV)[number], isActive: boolean) =>
-    isActive || ('match' in n && !!n.match && loc.pathname.startsWith(n.match))
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 8)
@@ -113,14 +111,14 @@ export function TopNav() {
               end={n.to === '/'}
               className={({ isActive }) =>
                 `relative rounded-full px-3.5 py-2 text-sm font-semibold transition-colors duration-300 ${
-                  lit(n, isActive) ? 'text-water-700' : 'text-ink-500 hover:text-water-600'
+                  isActive ? 'text-water-700' : 'text-ink-500 hover:text-water-600'
                 }`
               }
             >
               {({ isActive }) => (
                 <>
                   {n.label}
-                  {lit(n, isActive) && (
+                  {isActive && (
                     <span className="absolute inset-x-3 -bottom-0.5 h-0.5 rounded-full bg-gradient-to-r from-water-400 to-water-600" />
                   )}
                 </>
@@ -172,8 +170,9 @@ export function TopNav() {
           )}
         </form>
 
-        {/* 右侧：积分余额 · 工作台 · 头像 */}
+        {/* 右侧：积分余额 · 进展 · 头像 */}
         <div className="ml-auto flex shrink-0 items-center gap-2 lg:ml-0">
+          {user?.admin && <Link to={loc.pathname.startsWith('/admin') ? '/' : '/admin/users'} className="rounded-full border border-water-200 bg-white px-3 py-1.5 text-sm font-semibold text-water-700">{loc.pathname.startsWith('/admin') ? '返回用户端' : '管理中心'}</Link>}
           <button
             onClick={() => setWalletOpen(true)}
             className="group relative flex items-center gap-1.5 overflow-hidden rounded-full border border-water-200/80 bg-white/75 px-3 py-1.5 text-sm font-bold text-water-700 backdrop-blur transition-all duration-300 hover:border-water-400 hover:shadow-[0_6px_18px_-8px_rgba(0,180,216,.9)]"
@@ -209,7 +208,8 @@ export function TopNav() {
                     <p className="truncate text-sm font-bold text-ink-900">{user.nickname}</p>
                     <p className="truncate text-[11px] text-ink-400">{user.email}</p>
                   </div>
-                  <MenuItem to="/workspace" label="我的工作台" icon="🗂️" />
+                  <MenuItem to="/workspace" label="我的进展" icon="🗂️" />
+                  {user.admin && <MenuItem to="/admin/users" label="管理中心" icon="⚙" />}
                   <MenuItem to="/market?fav=1" label={`我的收藏 (${favorites.length})`} icon="♥" />
                   <MenuItem to="/creator" label="创作者中心" icon="✍️" />
                   <button
@@ -262,7 +262,7 @@ export function TopNav() {
             end={n.to === '/'}
             className={({ isActive }) =>
               `shrink-0 rounded-full px-3 py-1.5 text-sm font-semibold transition-colors ${
-                lit(n, isActive) ? 'bg-water-500 text-white' : 'text-ink-500'
+                isActive ? 'bg-water-500 text-white' : 'text-ink-500'
               }`
             }
           >
@@ -307,7 +307,7 @@ function WalletModal({
         <div>
           <h3 className="text-lg font-bold text-ink-900">积分账户</h3>
           <p className="mt-0.5 text-xs text-ink-400">
-            文件上传、存储、预览和工作台保存均不扣积分
+            文件上传、存储、预览和进展记录均不扣积分
           </p>
         </div>
         <button onClick={onClose} className="text-xl leading-none text-ink-300 hover:text-ink-500">
@@ -337,8 +337,9 @@ function WalletModal({
         积分不足时请联系管理员补充；运行失败会自动退回。
       </p>
 
+      <WalletServices open={open} refreshCredits={refreshCredits} />
       <div className="mt-4">
-        <p className="mb-2 text-xs font-semibold text-ink-500">消费记录</p>
+        <p className="mb-2 text-xs font-semibold text-ink-500">积分流水</p>
         <div className="no-scrollbar max-h-52 space-y-1 overflow-y-auto">
           {ledger.slice(0, 12).map((l) => (
             <div

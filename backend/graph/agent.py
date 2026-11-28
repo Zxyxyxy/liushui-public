@@ -33,6 +33,7 @@ import job_profile
 import prof_profile
 import ai_digest
 import workspace_context
+import intent_router
 
 # 单轮对话里最多让模型「想—调工具」几个来回，防止它陷入工具调用死循环
 MAX_STEPS = 6
@@ -109,7 +110,8 @@ def source_of(skill) -> Dict[str, Any]:
     return {"repo": skill.source_repo, "badge": skill.source_badge, "origin": skill.source_origin}
 
 
-def make_artifact(sid: str, output: str, truncated: bool) -> Dict[str, Any]:
+def make_artifact(sid: str, output: str, truncated: bool, extra: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """extra：有专门管线的工具可以改价格和名称（简历修改的诊断步骤免费），或挂一个「下一步」按钮。"""
     skill = _skills[sid]
     return {
         "skill_id": sid,
@@ -119,7 +121,73 @@ def make_artifact(sid: str, output: str, truncated: bool) -> Dict[str, Any]:
         "truncated": bool(truncated),
         "variant": getattr(skill, "variant_label", ""),
         "source": source_of(skill),
+        **(extra or {}),
     }
+
+
+def _timed(label: str, fn):
+    """包一层计时：每次调模型打印用了几秒、输入输出多长，后端终端里能看到慢在哪。"""
+    import time
+
+    def call(msgs):
+        t0 = time.time()
+        out = fn(msgs)
+        n_in = sum(len(m.get("content") or "") for m in msgs)
+        print(f"⏱  {label}：{time.time() - t0:.1f} 秒｜模型 {getattr(_executor, 'model', '?')}｜"
+              f"输入 {n_in} 字，输出 {len(out or '')} 字", flush=True)
+        return out
+    return call
+
+
+# 有专门管线的工具：不走 skill_executor 里那段通用提示词
+#   resume-fix：两步走，第一步诊断 + 追问（免费），第二步按真实数据重写（resume_fix.py）
+#   jd-match  ：分条 → 逐条判定 → 机械校验 → 规则算分，和离线评测同一套（jd_match.py）
+PIPELINE_SKILLS = {"resume-fix", "jd-match"}
+
+
+def run_skill(sid: str, params: Dict[str, str]):
+    """执行一个工具。返回 SkillResult；有专门管线的工具会多一个 extra 属性，给结果卡片用。"""
+    from skill_executor import SkillResult
+    from admin_api import skill_available
+    skill = _skills.get(sid)
+    if skill and not skill_available(sid, skill.scene):
+        return SkillResult(success=False, output="", credits_used=0, error="该工具或场景已暂停使用")
+    if sid not in PIPELINE_SKILLS:
+        return _executor.execute(sid, params)
+    from pii import mask_pii, unmask_pii
+    import jd_match
+    import resume_fix
+    try:
+        if sid == "jd-match":
+            resume, mapping = mask_pii(params.get("resume", ""))
+            r = jd_match.run(resume, params.get("jd", ""), _timed("JD 匹配·逐条判定", lambda m: _call_json(m, 6000)))
+            return SkillResult(success=True, output=unmask_pii(r["markdown"], mapping), credits_used=0)
+
+        # 简历内容先脱敏再交给模型；数字核对和引用核对都在脱敏后的文本上做，最后再换回真值
+        raw = params.get("resume_content", "")
+        resume, mapping = mask_pii(raw)
+        role = params.get("target_role", "")
+        if resume_fix.stage(params) == "diagnose":
+            d = resume_fix.diagnose(resume, role, _timed("简历修改·诊断", lambda m: _call_json(m, 3000)))
+            res = SkillResult(success=True, output=unmask_pii(d["markdown"], mapping), credits_used=0)
+            res.extra = {
+                "name": f"{_skills[sid].name} · 诊断",
+                "credits": 0,
+                # 第二步还是这个工具的表单：简历和岗位带过去，追问清单预填进「补充的数据」
+                "next": {"label": "补充数据并重写", "skill_id": sid, "prefill": {
+                    # 岗位栏可能被联网补了一段岗位画像，带回表单的只留第一行的岗位名
+                    "resume_content": raw,
+                    "target_role": "" if role == "（未提供）" else role.split("\n", 1)[0].strip(),
+                    resume_fix.ANSWERS_KEY: unmask_pii(d["answers_template"], mapping)
+                    or "（简历信息已经够用，直接点运行即可）",
+                }},
+            }
+            return res
+        r = resume_fix.rewrite(resume, role, params.get(resume_fix.ANSWERS_KEY, ""),
+                               _timed("简历修改·重写", lambda m: _call_text(m, 6000)))
+        return SkillResult(success=True, output=unmask_pii(r["markdown"], mapping), credits_used=0)
+    except (resume_fix.ResumeFixError, jd_match.JdMatchError) as e:
+        return SkillResult(success=False, output="", credits_used=0, error=str(e))
 
 
 def _build_tools():
@@ -222,6 +290,40 @@ def _build_tools():
 
 WEB_SEARCH_TOOL = "web_search"
 AI_DIGEST_TOOL = "ai_digest"
+
+
+def _router_ids() -> List[str]:
+    """意图路由能选的工具 id：和交给模型的工具一致（每组同类只有默认那个）。"""
+    return [sid for sid in _tool_to_skill.values()]
+
+
+def _tools_for(route: Optional[Dict[str, str]]) -> List[Dict[str, Any]]:
+    """按路线收窄这一轮给模型的工具。判断不出来（None）时给全量，和原来一样。
+
+    skill：只给路由选中的那一个工具 + 对比工具（用户犹豫时还能对比）；必填信息没问全时模型会先问
+    search：只给联网搜索
+    chat：不给工具，模型直接回答
+    """
+    if not route:
+        return _tools
+    name = lambda t: t["function"]["name"]
+    if route["route"] == "skill":
+        want = "run_" + route["skill_id"].replace("-", "_")
+        picked = [t for t in _tools if name(t) in (want, "compare_skills")]
+        return picked or _tools
+    if route["route"] == "search":
+        picked = [t for t in _tools if name(t) == WEB_SEARCH_TOOL]
+        return picked   # 没配联网搜索时是空的：等同于直接回答
+    return []
+
+
+# 每条路线追加给模型的一句话：告诉它这一轮该怎么做，免得它绕回「先写一大段」
+_ROUTE_HINT = {
+    "skill": "【本轮分流】这是平台工具「{name}」能办的任务。直接调用这个工具；必填信息缺了就只问缺的那几项，"
+             "不要先写一大段建议再推工具，也不要自己代做工具该做的事。",
+    "search": "【本轮分流】这是要查会变化的外部信息，先联网搜索，再根据搜到的内容回答。",
+    "chat": "【本轮分流】平台没有专门处理这件事的工具，直接给出有用、具体的回答。",
+}
 MAX_SEARCHES_PER_TURN = 3   # 旧版非研究流程里的上限（保留兼容性）
 MAX_RESEARCH_ROUNDS = 2     # 研究流程里最多搜几轮
 EXTRACT_ATTEMPTS = 2        # 摘取时最多重试几次
@@ -265,14 +367,20 @@ def _system_with_date(user_id: Optional[str] = None, scene: str = "") -> str:
         return base
 
 
-def _call_json(msgs: List[Dict[str, str]]) -> str:
+def _call_json(msgs: List[Dict[str, str]], max_tokens: int = 2000) -> str:
     kwargs: Dict[str, Any] = dict(model=_executor.model, messages=msgs, temperature=0,
-                                  max_tokens=2000, extra_body=_extra_body())
+                                  max_tokens=max_tokens, extra_body=_extra_body())
     try:
         resp = _executor.client.chat.completions.create(response_format={"type": "json_object"}, **kwargs)
     except Exception:
         # 有的网关/模型不认 response_format，去掉再试；解析时本来就做了宽松处理
         resp = _executor.client.chat.completions.create(**kwargs)
+    return resp.choices[0].message.content or ""
+
+
+def _call_text(msgs: List[Dict[str, str]], max_tokens: int = 6000) -> str:
+    resp = _executor.client.chat.completions.create(model=_executor.model, messages=msgs, temperature=0.4,
+                                                    max_tokens=max_tokens, extra_body=_extra_body())
     return resp.choices[0].message.content or ""
 
 
@@ -545,6 +653,8 @@ def _unmask(text: str, mapping: Dict[str, str]) -> str:
 def _extra_body() -> Optional[Dict[str, Any]]:
     """和 SkillExecutor 一致：推理型模型关思维链，省 token 也省延迟。"""
     model = (getattr(_executor, "model", "") or "").lower()
+    if model.startswith("kimi"):
+        return {"thinking": {"type": "disabled"}, "temperature": 0.6}
     # deepseek 和智谱 glm 用同一种写法关思维链；glm 默认开着，一次分类能慢到十几秒
     if model.startswith("deepseek") or model.startswith("glm"):
         return {"thinking": {"type": "disabled"}}
@@ -676,12 +786,12 @@ def tools_node(state: AgentState) -> Dict[str, Any]:
         for f in fields:
             if not params.get(f["key"], "").strip():
                 params[f["key"]] = "（未提供）"
-        result = _executor.execute(sid, params)
+        result = run_skill(sid, params)
         if not result.success:
             reply(f"执行失败：{result.error}。如实告诉用户没有成功、没有扣积分，并建议调整输入后重试。")
             continue
 
-        artifacts.append(make_artifact(sid, result.output, result.truncated))
+        artifacts.append(make_artifact(sid, result.output, result.truncated, getattr(result, "extra", None)))
         out = result.output
         capped = out[:TOOL_RESULT_CAP] + ("…（后文省略）" if len(out) > TOOL_RESULT_CAP else "")
         note = "\n注意：输出被长度上限截断，可建议用户分段重试。" if result.truncated else ""
@@ -864,7 +974,8 @@ def run_turn_stream(history: List[Dict[str, Any]], user_text: str,
                     user_extra: Optional[Dict[str, Any]] = None,
                     choose_variant: bool = False,
                     user_id: Optional[str] = None,
-                    scene: str = ""):
+                    scene: str = "",
+                    on_route=None):
     """流式版 run_turn：每一步模型调用只请求一次（stream=True），边收边判断。
     收到文字就立刻 yield token；收到 tool_calls 就累积，流结束后执行工具再进下一步。
 
@@ -886,6 +997,28 @@ def run_turn_stream(history: List[Dict[str, Any]], user_text: str,
     user_msg = {"role": "user", "content": user_text, **(user_extra or {})}
     base = _trim_history(history)
     messages: List[Dict[str, Any]] = base + [user_msg]
+
+    # 先分流：Skill / 联网 / 直接回答。判断不出来就是 None，后面按原来的方式把全部工具交给模型
+    plan = intent_router.route(
+        _executor.client, _executor.model,
+        intent_router.build_catalog(_skills, _router_ids()),
+        base, user_text, _router_ids(), _extra_body(),
+    )
+    if plan:
+        print(f"→ 意图路由：{plan['route']}{(' / ' + plan['skill_id']) if plan['skill_id'] else ''}"
+              f"{'，有进度' if plan.get('progress') else ''}")
+    # 分流结果顺带判断了「这句话有没有在说进度」：交给后台的进度识别做守门（它和回答同时在跑）
+    if on_route:
+        try:
+            on_route(plan)
+        except Exception as e:
+            print(f"⚠️  on_route 回调出错：{e}")
+    route_tools = _tools_for(plan)
+    route_hint = ""
+    if plan:
+        sk = _skills.get(plan["skill_id"]) if plan["skill_id"] else None
+        route_hint = _ROUTE_HINT[plan["route"]].format(name=getattr(sk, "name", ""))
+
     artifacts: List[Dict[str, Any]] = []
     sources: List[Dict[str, str]] = []    # 最终回复引用的网页（只含通过核对的），挂在回复下面展示
     evidence: List[Dict[str, str]] = []   # 本轮搜到的全部网页（含正文），给事实核对用
@@ -899,14 +1032,16 @@ def run_turn_stream(history: List[Dict[str, Any]], user_text: str,
             masked, mapping = _mask_all(messages)
             kwargs: Dict[str, Any] = dict(
                 model=_executor.model,
-                messages=[{"role": "system", "content": _system_with_date(user_id, scene)}] + masked,
+                messages=[{"role": "system", "content": _system_with_date(user_id, scene)
+                           + (("\n\n" + route_hint) if route_hint else "")}] + masked,
                 temperature=0.3,
                 max_tokens=2000,
                 extra_body=_extra_body(),
                 stream=True,
             )
-            if steps < MAX_STEPS:
-                kwargs["tools"] = _tools
+            # 分流只管第一步：工具跑完（比如搜索结果回来）后的下一步，仍然只用这一轮选定的工具
+            if steps < MAX_STEPS and route_tools:
+                kwargs["tools"] = route_tools
                 kwargs["tool_choice"] = "auto"
 
             text = ""
@@ -915,7 +1050,8 @@ def run_turn_stream(history: List[Dict[str, Any]], user_text: str,
             # 搜索可用时，这一步的文字先攒着不发：模型有时会先凭记忆答一段、再决定去搜，
             # 搜完又答一遍，用户就会看到前后矛盾的两段。等这一步确认没有搜索调用，再一次放出去；
             # 有搜索调用就把这段「搜索前的话」直接丢掉，搜完从头答。
-            hold = web_search.configured()
+            # 这一步根本没给搜索工具（比如分流到了直接回答）就不用攒，边生成边发
+            hold = web_search.configured() and any(t["function"]["name"] == WEB_SEARCH_TOOL for t in (kwargs.get("tools") or []))
             pending: List[str] = []
             for chunk in _executor.client.chat.completions.create(**kwargs):
                 if not chunk.choices:
@@ -1317,7 +1453,7 @@ def run_skill_stream(history: List[Dict[str, Any]], skill_id: str,
 
         yield ev({"type": "tool_start", "name": skill.name})
         yield ev({"type": "step", "id": "gen", "state": "running", "label": "生成结果"})
-        result = _executor.execute(skill_id, params)
+        result = run_skill(skill_id, params)
         if not result.success:
             yield ev({"type": "step", "id": "gen", "state": "failed", "label": "生成结果"})
             yield ev({"type": "error", "message": f"运行失败，没有扣积分：{result.error}"})
@@ -1326,7 +1462,7 @@ def run_skill_stream(history: List[Dict[str, Any]], skill_id: str,
         yield ev({"type": "step", "id": "check", "state": "done", "label": "检查输出是否完整",
                   "detail": "内容较长，结尾可能被截断" if result.truncated else "完整"})
 
-        art = make_artifact(skill_id, result.output, result.truncated)
+        art = make_artifact(skill_id, result.output, result.truncated, getattr(result, "extra", None))
         yield ev({"type": "tool_done", "name": skill.name, "artifact": art})
     except Exception as e:
         yield ev({"type": "error", "message": _model_error(e)})

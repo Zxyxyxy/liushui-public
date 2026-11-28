@@ -52,6 +52,8 @@ def _load_env():
 
 
 _load_env()
+import model_settings
+model_settings.apply()
 
 app = Flask(__name__)
 # Authorization 头不在 CORS 默认放行的范围里，不显式声明浏览器预检会失败
@@ -77,10 +79,26 @@ print(f"✓ 已加载 {len(skills_dict)} 个 skills")
 
 # 初始化数据库（幂等）
 init_db()
+import commerce
+commerce.init_tables()
 import workspace_db
 workspace_db.init_tables()
 import posts_db
 posts_db.init_tables()
+import admin_api
+admin_api.init_tables()
+app.register_blueprint(admin_api.bp)
+from skill_packages import bp as skill_packages_bp, package_info
+app.register_blueprint(skill_packages_bp)
+_base_skill_prices = {s.id: s.credits for s in skills_list}
+
+@app.before_request
+def refresh_skill_settings():
+    if request.path.startswith('/api/') and not request.path.startswith('/api/admin/'):
+        skill_settings, _ = admin_api.controls()
+        for sid, skill in skills_dict.items():
+            skill.credits = skill_settings.get(sid, {}).get('credits', _base_skill_prices[sid])
+
 print("✓ 数据库已初始化")
 # 老账号补发一次初始积分（幂等：领过的不会重复发）
 from db import _conn as _db_conn
@@ -89,10 +107,8 @@ with _db_conn() as _c:
         ensure_initial_grant(_r["id"])
 purge_expired_uploads()
 
-# 使用人数的来源开关。内测期真实数字太小（个位数），展示效果差，所以先用
-# skill 自带的基准值撑住门面；内测结束后在 .env 里设 REAL_USAGE_STATS=true
-# 就切到 runs 表的真实统计，不用改代码。
-REAL_USAGE_STATS = os.environ.get('REAL_USAGE_STATS', '').lower() in ('1', 'true', 'yes')
+# 默认展示 runs 表真实统计；旧原型基数仅供显式关闭该开关的离线演示。
+REAL_USAGE_STATS = os.environ.get('REAL_USAGE_STATS', 'true').lower() in ('1', 'true', 'yes')
 print(f"✓ 使用人数来源：{'runs 表真实统计' if REAL_USAGE_STATS else '基准值（内测模式）'}")
 
 
@@ -169,7 +185,13 @@ _RESUME_FIELDS = [
 ]
 
 EXECUTABLE_FIELDS = {
-    "resume-fix": _RESUME_FIELDS,
+    # 简历修改两步走：第一次运行不填「补充的数据」= 免费诊断 + 追问；诊断卡片上点「补充数据并重写」
+    # 会把追问清单预填进这一栏，再运行就是重写（扣积分）。见 resume_fix.stage
+    "resume-fix": _RESUME_FIELDS + [
+        {"key": "answers", "label": "补充的真实数据（第二步）", "type": "textarea",
+         "placeholder": "第一次运行先留空：会免费诊断并告诉你需要补充哪些数据。补充好再运行就是按真实数据重写",
+         "required": False},
+    ],
     "resume-fix-story": _RESUME_FIELDS,
     "excel-formula": [
         {"key": "formula", "label": "Excel 公式", "type": "textarea",
@@ -553,6 +575,8 @@ def keyword_search(query: str, top_k: int = 5):
     }
 
     for skill_id, skill in skills_dict.items():
+        if not admin_api.skill_available(skill_id, skill.scene):
+            continue
         score = 0
 
         # 1. 直接匹配 skill 名称
@@ -729,6 +753,8 @@ def list_skills():
         real_users = get_user_counts() if REAL_USAGE_STATS else {}
 
         for skill_id, skill in skills_dict.items():
+            if not admin_api.skill_available(skill_id, skill.scene):
+                continue
             is_exec = skill_id in executable_skills
             # 可执行 skill 用定制表单；其余用兜底单框
             fields = EXECUTABLE_FIELDS.get(skill_id, default_fields) if is_exec else default_fields
@@ -750,7 +776,7 @@ def list_skills():
                 "needs": skill.needs,
                 "credits": skill.credits,
                 "users": users_count,
-                "rating": stats["avg_rating"] if stats else skill.rating,
+                "rating": stats["avg_rating"] if stats else 0,
                 "reviewCount": stats["count"] if stats else 0,
                 "fields": fields,
                 # 同类备选：group 相同的是同一件事的不同侧重版本，用户可二次选择
@@ -774,6 +800,7 @@ def list_skills():
                 "isHot": users_count > 40000,
                 "icon": "✨",
                 "is_executable": is_exec,
+                **({"localPackage": package_info(skill_id)} if skill_id == "resume-fix" else {}),
                 **({"sourceInfo": {
                     "repo": skill.source_repo,
                     "stars": skill.source_stars,
@@ -1198,6 +1225,41 @@ def ws_output_export(output_id):
     return resp
 
 
+@app.route('/api/progress/pending', methods=['GET'])
+def progress_pending():
+    """还没确认的进度。?thread_id= 只要这个对话的（一轮结束后前端来取）；不传是全部（每日汇总弹窗用）。"""
+    uid = _ws_user()
+    if not uid:
+        return auth_required_response()
+    tid = (request.args.get('thread_id') or '').strip() or None
+    return jsonify({"success": True, "items": workspace_db.list_pending(uid, tid)})
+
+
+@app.route('/api/progress/pending/<pid>', methods=['POST'])
+def progress_pending_close(pid):
+    """{action: apply, items: [...]} 把用户勾选（可能改过）的写进工作台；{action: dismiss} 忽略整组。"""
+    uid = _ws_user()
+    if not uid:
+        return auth_required_response()
+    body = _ws_body()
+    rows = [r for r in workspace_db.list_pending(uid, None, 200) if r["id"] == pid]
+    if not rows:
+        return jsonify({"success": False, "error": "这条已经处理过了"}), 404
+    row = rows[0]
+    if body.get('action') == 'dismiss':
+        workspace_db.close_pending(uid, [pid], 'dismissed')
+        return jsonify({"success": True})
+    items = body.get('items')
+    if not isinstance(items, list):
+        return jsonify({"success": False, "error": "格式不对"}), 400
+    import progress
+    counts = progress.apply(uid, items, row.get('thread_id'))
+    if row.get('thread_id'):
+        workspace_db.set_thread_summary(uid, row['thread_id'], _thread_summary(items))
+    workspace_db.close_pending(uid, [pid], 'applied')
+    return jsonify({"success": True, **counts})
+
+
 @app.route('/api/chat/<thread_id>/progress', methods=['POST'])
 def chat_progress(thread_id):
     """一轮对话结束后前端调用：识别这几轮用户说的求职 / 留学申请进度，返回待确认的建议。不写入任何东西。
@@ -1304,6 +1366,57 @@ def chat_cancel():
     import turn_jobs
     ok = turn_jobs.cancel(str((request.get_json(silent=True) or {}).get('job_id') or ''), u['id'])
     return jsonify({"success": ok})
+
+
+class _Gate:
+    """意图分流在主线程里产出，进度识别在另一个线程里等它：一个只写一次的格子。"""
+
+    def __init__(self):
+        import threading
+        self._ev = threading.Event()
+        self._plan = None
+
+    def set(self, plan):
+        self._plan = plan
+        self._ev.set()
+
+    def likely(self, timeout: float):
+        """有没有进度：True / False；分流没给或者等超时了是 None（退回关键词判断）。"""
+        if not self._ev.wait(timeout):
+            return None
+        p = self._plan or {}
+        return p.get("progress") if isinstance(p.get("progress"), bool) else None
+
+
+def _start_progress(job, user_id, thread_id, history, user_text, scene, gate):
+    """双层识别的第二层：和回答同时跑。识别出东西就存进待确认队列，并推给这一轮（前端收到就弹确认条）；
+    回答先结束、任务已经收尾的话，结果照样在队列里，前端结束时会来取。"""
+    import threading
+
+    def run():
+        try:
+            import progress
+            from datetime import date
+            from graph import agent as agent_graph
+            if not agent_graph.ready():
+                return
+            items, source = progress.detect(user_id, history, user_text, scene, gate.likely(8.0),
+                                            agent_graph._call_json, date.today())
+            if not items:
+                return
+            pid = workspace_db.add_pending(user_id, thread_id, job.id, scene, user_text, items, source)
+            print(f"→ 进度识别（{source}）：{len(items)} 条")
+            if not job.done:
+                job.push(f'data: {_json_dumps({"type": "progress", "id": pid, "items": items})}\n\n')
+        except Exception as e:
+            print(f"⚠️  后台进度识别失败：{e}")
+
+    threading.Thread(target=run, daemon=True, name=f"progress-{job.id[:8]}").start()
+
+
+def _json_dumps(o):
+    import json
+    return json.dumps(o, ensure_ascii=False)
 
 
 @app.route('/api/chat/stream', methods=['POST'])
@@ -1442,17 +1555,28 @@ def chat_stream():
     # 表单运行要花积分：先在服务端预扣，成功落库才算数，失败/中断/落库失败一律退回。
     # ref 每次请求唯一；同一个请求重复提交不会重复扣（账本上有唯一约束）。
     charge_ref = None
+    if run_info and not admin_api.skill_available(run_info[0], skills_dict[run_info[0]].scene):
+        return _sse_err("该工具或场景已暂停使用", 403)
     if run_info:
         csk = skills_dict[run_info[0]]
-        charge_ref = "run-" + uuid.uuid4().hex
-        try:
-            spend_credits(user_id, csk.credits, f"运行 {csk.name}", charge_ref)
-        except InsufficientCredits as e:
-            return _sse_err(f"积分不足：这个工具需要 {e.need} 积分，当前余额 {e.balance}")
+        price = csk.credits
+        if run_info[0] == "resume-fix":
+            import resume_fix
+            price = resume_fix.price(resume_fix.stage(run_info[1]), csk.credits)   # 第一步诊断免费
+        if price:
+            charge_ref = "run-" + uuid.uuid4().hex
+            try:
+                spend_credits(user_id, price, f"运行 {csk.name}", charge_ref)
+            except InsufficientCredits as e:
+                return _sse_err(f"积分不足：这个工具需要 {e.need} 积分，当前余额 {e.balance}")
 
     def refund(reason: str):
         if charge_ref:
             refund_credits(user_id, charge_ref, f"退款 · {skills_dict[run_info[0]].name} {reason}")
+
+    # 进度识别的守门结果由意图分流顺带给出（分流和识别并行跑，识别在这里等它最多几秒）
+    progress_gate = _Gate()
+    job_id_box = [""]   # 任务编号要等 turn_jobs.start 之后才有，produce 落库时用它补对话编号
 
     def produce():
         final_data = None
@@ -1463,7 +1587,8 @@ def chat_stream():
             elif want_digest and not regenerate:
                 stream = agent_graph.digest_stream(history)
             else:
-                stream = agent_graph.run_turn_stream(history, message, user_extra, choose_variant, user_id, scene)
+                stream = agent_graph.run_turn_stream(history, message, user_extra, choose_variant, user_id, scene,
+                                                     on_route=progress_gate.set)
             for line in stream:
                 try:
                     obj = _json.loads(line)
@@ -1540,6 +1665,7 @@ def chat_stream():
             else:
                 append_messages(thread_id, new_messages)
                 set_thread_title(thread_id, typed_title[:30])
+            workspace_db.bind_pending_thread(job_id_box[0], thread_id)
 
             done_payload = {
                 "type": "done",
@@ -1568,6 +1694,11 @@ def chat_stream():
         display, kind = (user_extra.get('_text') if '_text' in user_extra else message), ("regenerate" if regenerate else "message")
     job = turn_jobs.start(user_id, thread_id or None, produce, display=display, kind=kind,
                           attachments=user_extra.get('_attachments') or [], scene=scene)
+    job_id_box[0] = job.id
+    if kind == "message":
+        # 只看用户自己打的字：带附件时 message 里拼了文件全文，不能拿来识别进度
+        _start_progress(job, user_id, thread_id or None, history, user_extra.get('_text', message),
+                        scene, progress_gate)
 
     def generate():
         yield from job.follow()
@@ -1581,84 +1712,8 @@ def chat_stream():
 
 @app.route('/api/chat', methods=['POST'])
 def chat():
-    """Agent 多轮对话。
-
-    请求：{ "message": "...", "thread_id": "可选，不传则新开会话" }，需 Authorization: Bearer
-    返回：{ success, thread_id, reply, artifacts: [{skill_id, name, credits, output}] }
-    """
-    if not agent_ready:
-        return jsonify({"success": False,
-                        "error": "Agent 未就绪，请在 .env 配置 LLM API Key 后重启"}), 503
-    try:
-        from graph import agent as agent_graph
-
-        user = current_user()
-        if not user:
-            return auth_required_response()
-        user_id = user['id']
-
-        data = request.json or {}
-        message = (data.get('message') or '').strip()
-        thread_id = (data.get('thread_id') or '').strip()
-        regenerate = bool(data.get('regenerate'))
-
-        if regenerate:
-            # 重新生成：用该会话最后一条用户消息重跑一轮，成功后替换掉旧的那一轮
-            if not thread_id:
-                return jsonify({"success": False, "error": "缺少 thread_id"}), 400
-        elif not message:
-            return jsonify({"success": False, "error": "message 不能为空"}), 400
-        if len(message) > MAX_CHAT_CHARS:
-            return jsonify({"success": False,
-                            "error": f"单条消息不能超过 {MAX_CHAT_CHARS} 字"}), 400
-
-        if thread_id:
-            th = get_thread(thread_id)
-            # 会话只属于创建它的用户，别人猜到 id 也读不到
-            if th is None or th['user_id'] != user_id:
-                return jsonify({"success": False, "error": "会话不存在"}), 404
-            history = load_messages(thread_id)
-        else:
-            history = []
-
-        if regenerate:
-            last_user = max((i for i, m in enumerate(history) if m.get('role') == 'user'),
-                            default=None)
-            if last_user is None:
-                return jsonify({"success": False, "error": "没有可重新生成的内容"}), 400
-            message = (history[last_user].get('content') or '').strip()
-            history = history[:last_user]
-
-        result = agent_graph.run_turn(history, message)
-
-        # 模型生成期间用户可能删掉了这个会话：别往已删除的会话里写孤儿消息
-        if thread_id and get_thread(thread_id) is None:
-            return jsonify({"success": False, "error": "会话已被删除"}), 404
-
-        # 成功才落库（新会话也是成功后才建）：失败的一轮不留半截消息或空会话，
-        # 用户重发就是干净的重试
-        if regenerate:
-            replace_last_turn(thread_id, result['new_messages'])
-        else:
-            if not thread_id:
-                thread_id = create_thread(user_id)
-            append_messages(thread_id, result['new_messages'])
-            set_thread_title(thread_id, message[:30])
-
-        for art in result['artifacts']:
-            db_add_run(art['skill_id'], user_id, art['credits'], 'success',
-                       f"{art['name']}（对话）")
-
-        reply = result['reply'] or ("结果已生成，见下方。" if result['artifacts'] else "")
-        return jsonify({
-            "success": True,
-            "thread_id": thread_id,
-            "reply": reply,
-            "artifacts": result['artifacts'],
-            "recommended": result['recommended'],
-        })
-    except Exception as e:
-        return jsonify({"success": False, "error": str(e)}), 500
+    """旧非流式入口缺少积分结算，禁止继续执行工具。"""
+    return jsonify(success=False, error='旧对话入口已停用，请使用 /api/chat/stream'), 410
 
 
 @app.route('/api/credits', methods=['GET'])
@@ -1672,7 +1727,27 @@ def credits_info():
         "balance": get_balance(user['id']),
         "spent": spent_total(user['id']),
         "ledger": list_ledger(user['id'], 30),
+        "wallet": commerce.wallet(user['id']),
     })
+
+
+@app.route('/api/packages', methods=['GET'])
+def public_packages():
+    with _db_conn() as c:
+        rows = c.execute("SELECT * FROM packages WHERE status='active' ORDER BY created_at DESC").fetchall()
+    return jsonify({'success': True, 'packages': [commerce.package_dict(r) for r in rows], 'payment_enabled': False})
+
+
+@app.route('/api/packages/<package_id>/claim', methods=['POST'])
+def claim_package(package_id):
+    user = current_user()
+    if not user:
+        return auth_required_response()
+    try:
+        order = commerce.claim_free(user['id'], package_id, (request.json or {}).get('request_key'))
+        return jsonify({'success': True, 'order': order, 'wallet': commerce.wallet(user['id'])})
+    except ValueError as e:
+        return jsonify({'success': False, 'error': str(e)}), 400
 
 
 @app.route('/api/chat/threads', methods=['GET'])
@@ -1755,14 +1830,15 @@ def posts_list():
         return jsonify({"success": False, "error": str(e)}), 400
     # 发帖奖励：每人每天一次（ref 带日期，同一天重复发不会重复给）
     from datetime import date
-    rewarded = grant_credits(uid, posts_db.POST_REWARD, "发布经验帖奖励", f"post-reward-{date.today().isoformat()}")
-    return jsonify({"success": True, "post": post, "reward": posts_db.POST_REWARD if rewarded else 0,
+    reward = commerce.rules()['post']
+    rewarded = grant_credits(uid, reward, "发布经验帖奖励", f"post-reward-{date.today().isoformat()}") if reward else False
+    return jsonify({"success": True, "post": post, "reward": reward if rewarded else 0,
                     "balance": get_balance(uid)})
 
 
 @app.route('/api/posts/stats', methods=['GET'])
 def posts_stats():
-    return jsonify({"success": True, **posts_db.stats()})
+    return jsonify({"success": True, **posts_db.stats(), "post_reward": commerce.rules()['post']})
 
 
 @app.route('/api/posts/import-local', methods=['POST'])
@@ -1878,29 +1954,7 @@ def create_review():
 
 @app.route('/api/runs', methods=['POST'])
 def create_run():
-    """记录运行。身份取自令牌。"""
-    try:
-        user = current_user()
-        if not user:
-            return auth_required_response()
-
-        data = request.json or {}
-        skill_id = data.get('skill_id', '').strip()
-        credits = data.get('credits', 0)
-        status = data.get('status', 'success')
-        summary = data.get('summary', '')
-
-        if skill_id not in skills_dict:
-            return jsonify({"success": False, "error": "工具不存在"}), 404
-        if not isinstance(credits, int) or credits < 0:
-            return jsonify({"success": False, "error": "credits 必须是非负整数"}), 400
-        if status not in ('success', 'failed'):
-            return jsonify({"success": False, "error": "status 不合法"}), 400
-
-        run_id = db_add_run(skill_id, user['id'], credits, status, str(summary)[:200])
-        return jsonify({"success": True, "run_id": run_id})
-    except Exception as e:
-        return jsonify({"success": False, "error": str(e)}), 500
+    return jsonify(success=False, error='运行记录由服务端执行流程写入'), 410
 
 
 if __name__ == '__main__':
@@ -1908,9 +1962,9 @@ if __name__ == '__main__':
     print("简化版 Skill 检索服务器")
     print("=" * 60)
     print("✓ 检索方式: 关键词匹配（不需要外部 API）")
-    print("✓ 访问地址: http://localhost:5000")
+    print("✓ 访问地址: http://127.0.0.1:" + os.environ.get("LIUSHUI_PORT", "5000"))
     print("\n按 Ctrl+C 停止服务器\n")
 
     # 默认只监听本机且关闭 debug：Werkzeug 调试器可远程执行代码，不能暴露到公网。
     # 本地开发想要热重载时：FLASK_DEBUG=1 python3 simple_server.py
-    app.run(host='127.0.0.1', port=5000, debug=os.environ.get('FLASK_DEBUG') == '1')
+    app.run(host='127.0.0.1', port=int(os.environ.get('LIUSHUI_PORT', '5000')), debug=os.environ.get('FLASK_DEBUG') == '1')

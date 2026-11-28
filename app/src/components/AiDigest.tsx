@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom'
 import { fetchAiDigest, fetchPrefs, setDigestOff, wsApi, type AiDigest, type WsUpcoming } from '../lib/api'
 import { useAuth } from '../store/AuthContext'
 import { useApp } from '../store/AppContext'
+import { needsWorkspaceGuide } from '../lib/workspaceGuide'
 
 const SEEN_KEY = 'liushui.aiDigest.seen'
 const KIND_ICON: Record<string, string> = { interview: '🎤', test: '📝', deadline: '⏰', other: '📌', todo: '☑️' }
@@ -39,7 +40,7 @@ function useOpenDigest() {
   const { user, openAuth } = useAuth()
   return () => {
     if (!user) { openAuth(); return }
-    nav('/chat', { state: { digest: true } })
+    nav('/workspace', { state: { digest: true } })
   }
 }
 
@@ -57,7 +58,7 @@ export function AiDigestSection() {
 
   useEffect(() => {
     // 等登录态确认完再决定：否则已取消订阅的人会先被当成游客弹一次
-    if (!digest || !ready) return
+    if (!digest || !ready || (user && needsWorkspaceGuide(user.id))) return
     let seen = ''
     try { seen = localStorage.getItem(SEEN_KEY) ?? '' } catch { /* ignored */ }
     if (seen === todayKey()) return
@@ -122,7 +123,7 @@ export function AiDigestSection() {
         </button>
       </section>
 
-      {popup && <DigestPopup digest={digest} agenda={user ? agenda : null} onClose={close} />}
+      {popup && !(user && needsWorkspaceGuide(user.id)) && <DigestPopup digest={digest} agenda={user ? agenda : null} onClose={close} />}
     </>
   )
 }
@@ -188,7 +189,7 @@ function DigestPopup({ digest, agenda, onClose }: {
                   </li>
                 ))}
                 {agenda.items.length > 4 && (
-                  <li className="text-[11px] text-ink-400">还有 {agenda.items.length - 4} 项，去工作台看</li>
+                  <li className="text-[11px] text-ink-400">还有 {agenda.items.length - 4} 项，去进展看</li>
                 )}
               </ul>
             ) : (

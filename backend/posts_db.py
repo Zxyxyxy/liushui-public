@@ -1,9 +1,8 @@
 """社区：帖子、评论、点赞、收藏，全部存在服务端。
 
 - 帖子正文按段存成 JSON 数组；前后对比、关联工具、标签同样存 JSON。
-- 官方示例帖（seed_posts.json）启动时导入一次，标 is_seed=1，计数沿用示例里的数字；
-  之后用户发的帖子从 0 开始计。删掉某篇示例帖后不会再被导回来（按 id 判断）。
-- 点赞、收藏是「谁对哪篇」的关系表，计数从关系表实时算，加上示例帖自带的基数。
+- 官方示例帖启动时导入一次并标 is_seed=1；历史示例基数保留但不再对外计数。
+- 点赞、收藏从真实关系表计算；示例评论不进入公开评论或运营统计。
 - 匿名发帖：作者名显示「匿名同学」，库里仍记 user_id，用于删帖和防刷，不对外返回。
 - 帖子和评论存之前去掉手机号、邮箱、证件号、银行卡号（规则同 pii.py）。姓名、学校认不准，靠用户自己检查。
 """
@@ -130,8 +129,8 @@ def _seed() -> None:
 
 _LIST_SQL = """
     SELECT p.*,
-           p.base_likes + (SELECT COUNT(*) FROM post_likes l WHERE l.post_id = p.id) AS likes,
-           p.base_comments + (SELECT COUNT(*) FROM post_comments m WHERE m.post_id = p.id) AS comments
+           (SELECT COUNT(*) FROM post_likes l WHERE l.post_id = p.id) AS likes,
+           (SELECT COUNT(*) FROM post_comments m WHERE m.post_id = p.id AND m.user_id IS NOT NULL AND m.id NOT IN (SELECT content_id FROM content_moderation WHERE kind='comment' AND status='hidden')) AS comments
     FROM posts p
 """
 
@@ -140,9 +139,9 @@ def _public(r, user_id: Optional[str], liked: set, saved: set, full: bool = Fals
     out = {
         "id": r["id"], "title": r["title"], "excerpt": r["excerpt"],
         "author": r["author"], "avatar": r["avatar"],
-        "authorBadge": r["badge"] or None,
+        "authorBadge": "示例作者" if r["is_seed"] else (r["badge"] or None),
         "scene": r["scene"], "tags": json.loads(r["tags"]), "relatedToolIds": json.loads(r["tool_ids"]),
-        "likes": r["likes"], "comments": r["comments"], "views": r["base_views"] + r["views"],
+        "likes": r["likes"], "comments": r["comments"], "views": r["views"],
         "date": r["created_at"][:10], "cover": r["cover"],
         "official": bool(r["is_seed"]),
         "mine": bool(user_id) and r["user_id"] == user_id,
@@ -166,7 +165,7 @@ def _marks(c, user_id: Optional[str]):
 
 def list_posts(user_id: Optional[str] = None, scene: str = "", tool: str = "", mine: bool = False,
                saved: bool = False, limit: int = PAGE_MAX) -> List[Dict[str, Any]]:
-    where, args = [], []
+    where, args = ["p.id NOT IN (SELECT content_id FROM content_moderation WHERE kind='post' AND status='hidden')"], []
     if scene in SCENES:
         where.append("p.scene = ?"); args.append(scene)
     if tool:
@@ -189,30 +188,32 @@ def list_posts(user_id: Optional[str] = None, scene: str = "", tool: str = "", m
 
 def get_post(post_id: str, user_id: Optional[str] = None, count_view: bool = False) -> Optional[Dict[str, Any]]:
     with _conn() as c:
-        if count_view:
-            c.execute("UPDATE posts SET views = views + 1 WHERE id=?", (post_id,))
-        r = c.execute(_LIST_SQL + " WHERE p.id = ?", (post_id,)).fetchone()
+        r = c.execute(_LIST_SQL + " WHERE p.id = ? AND p.id NOT IN (SELECT content_id FROM content_moderation WHERE kind='post' AND status='hidden')", (post_id,)).fetchone()
         if not r:
             return None
+        if count_view:
+            c.execute("UPDATE posts SET views = views + 1 WHERE id=?", (post_id,))
+            r = c.execute(_LIST_SQL + " WHERE p.id = ?", (post_id,)).fetchone()
         liked, saved = _marks(c, user_id)
         return _public(r, user_id, liked, saved, full=True)
 
 
 def list_comments(post_id: str, user_id: Optional[str] = None) -> List[Dict[str, Any]]:
     with _conn() as c:
+        if not c.execute("SELECT 1 FROM posts WHERE id=? AND id NOT IN (SELECT content_id FROM content_moderation WHERE kind='post' AND status='hidden')", (post_id,)).fetchone():
+            return []
         return [{"id": r["id"], "user": r["author"], "avatar": r["avatar"], "text": r["text"],
-                 "date": r["created_at"][:10], "likes": r["base_likes"],
+                 "date": r["created_at"][:10], "likes": 0,
                  "mine": bool(user_id) and r["user_id"] == user_id}
-                for r in c.execute("SELECT * FROM post_comments WHERE post_id=? ORDER BY created_at DESC", (post_id,))]
+                for r in c.execute("SELECT * FROM post_comments WHERE post_id=? AND user_id IS NOT NULL AND id NOT IN (SELECT content_id FROM content_moderation WHERE kind='comment' AND status='hidden') ORDER BY created_at DESC", (post_id,))]
 
 
 def stats() -> Dict[str, int]:
     with _conn() as c:
-        r = c.execute("SELECT COUNT(*), COALESCE(SUM(base_views + views), 0) FROM posts").fetchone()
-        likes = c.execute("SELECT COALESCE(SUM(base_likes), 0) FROM posts").fetchone()[0] + \
-            c.execute("SELECT COUNT(*) FROM post_likes").fetchone()[0]
+        r = c.execute("SELECT COUNT(*), COALESCE(SUM(views), 0) FROM posts WHERE id NOT IN (SELECT content_id FROM content_moderation WHERE kind='post' AND status='hidden')").fetchone()
+        likes = c.execute("SELECT COUNT(*) FROM post_likes WHERE post_id NOT IN (SELECT content_id FROM content_moderation WHERE kind='post' AND status='hidden')").fetchone()[0]
         tools = set()
-        for (t,) in c.execute("SELECT tool_ids FROM posts"):
+        for (t,) in c.execute("SELECT tool_ids FROM posts WHERE id NOT IN (SELECT content_id FROM content_moderation WHERE kind='post' AND status='hidden')"):
             tools.update(json.loads(t))
         return {"posts": r[0], "views": r[1], "likes": likes, "tools": len(tools)}
 
@@ -281,7 +282,7 @@ def add_comment(user_id: str, nickname: str, post_id: str, text: str) -> Optiona
         raise PostError("评论不能为空")
     cid = uuid.uuid4().hex[:16]
     with _conn() as c:
-        if not c.execute("SELECT 1 FROM posts WHERE id=?", (post_id,)).fetchone():
+        if not c.execute("SELECT 1 FROM posts WHERE id=? AND id NOT IN (SELECT content_id FROM content_moderation WHERE kind='post' AND status='hidden')", (post_id,)).fetchone():
             return None
         c.execute("INSERT INTO post_comments VALUES (?,?,?,?,?,?,?,?)",
                   (cid, post_id, user_id, (nickname or "同学")[:20], "🐠", text, 0, _now()))
@@ -297,7 +298,7 @@ def toggle(table: str, user_id: str, post_id: str, on: bool) -> Optional[bool]:
     """点赞 / 收藏。返回操作后的状态；帖子不存在返回 None。"""
     assert table in ("post_likes", "post_saves")
     with _conn() as c:
-        if not c.execute("SELECT 1 FROM posts WHERE id=?", (post_id,)).fetchone():
+        if not c.execute("SELECT 1 FROM posts WHERE id=? AND id NOT IN (SELECT content_id FROM content_moderation WHERE kind='post' AND status='hidden')", (post_id,)).fetchone():
             return None
         if on:
             c.execute(f"INSERT OR IGNORE INTO {table} VALUES (?,?,?)", (post_id, user_id, _now()))

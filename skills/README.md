@@ -2,6 +2,14 @@
 
 本目录收集了适合学生场景的开源 Claude Code Skills，供参考和集成使用。
 
+## 项目自有 Skill 与可部署包（2026-11-18）
+
+- [resume-fix](resume-fix/SKILL.md)：真实经历诊断／追问／改写，加上可复用的双段精批 PDF 渲染器。保留完整原 PDF，右侧展示原文摘录、黑红改写和深层追问。
+- [reference-request](reference-request/SKILL.md)：根据真实关系与经历撰写推荐信请求邮件，附可核实的事实要点；可选生成带官方来源标注的 HTML 批注页。
+- [本地安装与验收](resume-fix/references/local-install.md)：不依赖流水服务或内网模型配置，包含合成样例、校验与打包脚本。
+- [本地部署包 v1.1.1](../outputs/resume-fix本地部署包/resume-fix-local.zip)：正式代码的 `/tool/resume-fix` 页面新增登录下载入口、合成效果预览与安装说明。网站下载实时使用本目录的白名单源文件，不读取 `outputs/` 或用户材料。
+- 网站原有 `backend/resume_fix.py` 接口不变；本地部署包上架不表示在线流程已自动接入新版 PDF 导出。[上架与验收记录](../docs/RESUME_FIX_PUBLISH_2026-11-18.md) 说明运行环境边界。
+
 ## 📋 已下载 Skills 清单
 
 ### 🎯 简历/求职类（对应"求职实习"场景）
@@ -132,7 +140,7 @@
 - [travisvn/awesome-claude-skills](https://github.com/travisvn/awesome-claude-skills) - 精选 Claude Skills 列表
 
 ### 原始来源
-所有 skill 均从 GitHub 公开仓库克隆，遵循各自开源协议。
+下方列出的第三方参考资源来自 GitHub 公开仓库，遵循各自开源协议；项目自有 Skill 另见上方入口。
 
 ---
 

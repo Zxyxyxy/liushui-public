@@ -80,6 +80,9 @@ BASE_URL = (
 )
 MODEL = os.environ.get("LLM_MODEL") or os.environ.get("QWEN_MODEL") or _model
 
+if PROVIDER == "gateway" and not BASE_URL:
+    raise SystemExit("LLM_PROVIDER=gateway 需要配置 LLM_BASE_URL。")
+
 _TIMEOUT = 180
 _MAX_TOKENS = int(os.environ.get("LLM_MAX_TOKENS", "8000"))
 

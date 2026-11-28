@@ -89,6 +89,8 @@ export interface Tool {
   isOfficial?: boolean
   /** 后端是否已接入真实执行（LLM）。false/undefined 时走前端模拟结果 */
   is_executable?: boolean
+  /** 独立安装版；不表示网站在线运行已采用该版本。 */
+  localPackage?: { version: string; name: string; filename: string; hasPreview: boolean } | null
   /** 同类备选：group 相同的是同一件事、侧重不同的版本；同组里排最前的是默认推荐 */
   group?: string
   /** 这一版的侧重，一词概括，如「量化成果」 */

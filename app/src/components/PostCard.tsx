@@ -43,7 +43,7 @@ export function PostCard({ post, index = 0 }: { post: Post; index?: number }) {
 
       <div className="flex flex-1 flex-col p-4">
         <h3 className="line-clamp-2 font-bold leading-snug text-ink-900 transition-colors group-hover:text-water-700">
-          {post.title}
+          {post.official ? '【官方示例】' : ''}{post.title}
         </h3>
         <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-ink-500">{post.excerpt}</p>
 
@@ -93,7 +93,7 @@ export function PostRow({ post }: { post: Post }) {
       <div className="h-12 w-12 shrink-0 rounded-xl" style={{ background: post.cover }} />
       <div className="min-w-0 flex-1">
         <p className="line-clamp-2 text-sm font-semibold leading-snug text-ink-900 group-hover:text-water-700">
-          {post.title}
+          {post.official ? '【官方示例】' : ''}{post.title}
         </p>
         <p className="mt-1 text-[11px] text-ink-400 tabular-nums">
           {post.author} · ♥ {fmt(post.likes)}

@@ -19,6 +19,7 @@ export function Select({
   size = 'md',
   className = '',
   title,
+  ariaLabel,
 }: {
   value: string
   onChange: (value: string) => void
@@ -27,6 +28,7 @@ export function Select({
   size?: 'sm' | 'md'
   className?: string
   title?: string
+  ariaLabel?: string
 }) {
   const [open, setOpen] = useState(false)
   const [hover, setHover] = useState(-1)
@@ -65,6 +67,7 @@ export function Select({
       <button
         type="button"
         title={title}
+        aria-label={ariaLabel}
         onClick={() => { setOpen((o) => !o); setHover(options.findIndex((o) => o.value === value)) }}
         onKeyDown={onKey}
         aria-haspopup="listbox"

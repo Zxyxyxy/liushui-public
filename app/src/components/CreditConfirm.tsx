@@ -81,7 +81,7 @@ export function CreditConfirm({
         )}
         <div className="flex gap-2">
           <span className="shrink-0 text-water-400">·</span>
-          <span>运行失败不扣积分，结果可保存到工作台</span>
+          <span>运行失败不扣积分，结果可保存到进展</span>
         </div>
       </div>
 

@@ -49,7 +49,7 @@ export async function routeIntentWithApi(input: string, skillsMap: Record<string
 
         if (isLong) {
           type = 'longterm'
-          read = '这是一个需要持续推进的长期目标，建议建工作台管起来。'
+          read = '这是一个需要持续推进的长期目标，建议在进展页记录目标和下一步。'
           because.push('包含时间跨度或持续推进的表述')
         } else if (isMulti) {
           type = 'multi'

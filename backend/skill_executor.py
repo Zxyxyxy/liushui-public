@@ -83,7 +83,7 @@ class SkillExecutor:
                 base_url="https://api.deepseek.com",
                 timeout=timeout, max_retries=1,
             )
-            self.model = "deepseek-chat"
+            self.model = os.getenv("DEEPSEEK_MODEL") or "deepseek-chat"
 
         elif self.llm_provider == "openai":
             from openai import OpenAI
@@ -2608,6 +2608,11 @@ PDF 格式，文件名用 Lastname_Firstname_CV.pdf；除非项目明确要求�
             SkillResult
         """
         try:
+            from admin_api import skill_available
+            from skill_retrieval import load_skills_from_frontend_data
+            catalog = {s.id: s for s in load_skills_from_frontend_data()}
+            if skill_id in catalog and not skill_available(skill_id, catalog[skill_id].scene):
+                return SkillResult(success=False, output="", credits_used=0, error="该工具或场景已暂停使用")
             # 1. 获取 prompt 模板
             if skill_id not in self.skill_prompts:
                 return SkillResult(
@@ -2642,8 +2647,10 @@ PDF 格式，文件名用 Lastname_Firstname_CV.pdf；除非项目明确要求�
             # 关掉思维链省 token；参数不认识会被网关静默忽略，不会报错。
             extra_body = {}
             model_name = (self.model or "").lower()
+            if model_name.startswith("kimi"):
+                extra_body = {"thinking": {"type": "disabled"}, "temperature": 0.6}
             # deepseek 和智谱 glm 用同一种写法关思维链
-            if model_name.startswith("deepseek") or model_name.startswith("glm"):
+            elif model_name.startswith("deepseek") or model_name.startswith("glm"):
                 extra_body = {"thinking": {"type": "disabled"}}
             elif model_name.startswith("qwen") or self.llm_provider == "bailian":
                 extra_body = {"enable_thinking": False}

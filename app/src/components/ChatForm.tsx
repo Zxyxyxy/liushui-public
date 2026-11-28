@@ -92,7 +92,9 @@ export function ChatFormCard({
     (f) => f.required && !text[f.key]?.trim() && !(files[f.key] ?? []).some((x) => x.id),
   )
   const canRun = missing.length === 0 && !uploading && !busy
-  const enough = credits >= tool.credits
+  // 简历修改两步走：「补充的数据」空着时是第一步诊断，免费（和后端 resume_fix.stage 同一个判断）
+  const price = tool.id === 'resume-fix' && !text.answers?.trim() ? 0 : tool.credits
+  const enough = credits >= price
 
   function submit() {
     if (!canRun) return
@@ -174,7 +176,7 @@ export function ChatFormCard({
 
       <div className="mt-4 flex items-center justify-between gap-3 border-t border-water-100 pt-3">
         <p className="text-[11px] text-ink-400">
-          消耗 {tool.credits} 积分 · 失败不扣
+          {price ? `消耗 ${price} 积分 · 失败不扣` : '第一步诊断免费 · 补充数据后重写才扣积分'}
           {!enough && <span className="ml-1 text-accent-coral">（当前余额 {credits}，不足）</span>}
         </p>
         <div className="flex items-center gap-2">

@@ -230,6 +230,8 @@ export interface ChatArtifact {
   scene?: string
   /** 表单里的公司正好对上工作台里的一条投递时，服务端自动归过去了 */
   target_org?: string
+  /** 下一步：比如简历修改诊断完，「补充数据并重写」打开同一个工具的表单并预填 */
+  next?: { label: string; skill_id: string; prefill: Record<string, string> }
 }
 
 /** 从对话里识别出的一条求职进度，等用户确认后才写进工作台 */
@@ -349,8 +351,13 @@ export interface ChatThread {
   scene?: string
 }
 
+/** 对话里识别出、等用户确认的一组进度（后台和回答同时识别，存在服务端，切走也不丢） */
+export interface PendingProgress { id: string; thread_id: string | null; scene: string; quote: string; items: ProgressItem[]; created_at: string }
+
 export interface StreamEvent {
-  type: 'job' | 'token' | 'step' | 'tool_start' | 'tool_done' | 'skill_form' | 'skill_choice' | 'research' | 'done' | 'cancelled' | 'error'
+  /** type=progress：这一轮识别出的待确认进度（id 字段复用，是它在待确认队列里的编号） */
+  items?: ProgressItem[]
+  type: 'job' | 'token' | 'step' | 'tool_start' | 'tool_done' | 'skill_form' | 'skill_choice' | 'research' | 'progress' | 'done' | 'cancelled' | 'error'
   /** type=job：这一轮在服务端的任务编号。离开页面后回来用它接上，点停止用它取消 */
   job_id?: string
   text?: string
@@ -751,7 +758,7 @@ export interface NewPost {
   excerpt?: string
   beforeAfter?: { before: string; after: string }
 }
-export interface PostStats { posts: number; views: number; likes: number; tools: number }
+export interface PostStats { posts: number; views: number; likes: number; tools: number; post_reward: number }
 
 /** 帖子、评论、点赞、收藏都存在服务端。读不要求登录，写要登录 */
 export const postApi = {
@@ -823,6 +830,31 @@ export interface WsStats {
 export async function classifyScene(text: string): Promise<WsKind | null> {
   const d = await wsCall<{ scene: WsKind | null }>('/scene/classify', json('POST', { text }))
   return d?.scene ?? null
+}
+
+export const progressApi = {
+  /** 汇总需要区分「没有待确认」与读取失败，不能失败后记成今天已看。 */
+  list: () => wsCall<{ items: PendingProgress[] }>('/progress/pending'),
+  /** 还没确认的进度：传对话编号只要这段对话的，不传是全部 */
+  pending: (threadId?: string) =>
+    wsCall<{ items: PendingProgress[] }>(`/progress/pending${threadId ? `?thread_id=${encodeURIComponent(threadId)}` : ''}`)
+      .then((d) => d?.items ?? []),
+  apply: (id: string, items: ProgressItem[]) => closeProgress(id, { action: 'apply', items }),
+  dismiss: (id: string) => closeProgress(id, { action: 'dismiss' }),
+}
+
+type ProgressResult = { ok: true; counts: { targets: number; roles: number; stages: number; events: number; todos: number } }
+  | { ok: false; stale: boolean; error: string }
+
+async function closeProgress(id: string, body: unknown): Promise<ProgressResult> {
+  try {
+    const resp = await authFetch(`/progress/pending/${encodeURIComponent(id)}`, json('POST', body))
+    const data = await resp.json()
+    if (resp.ok && data.success) return { ok: true, counts: data }
+    return { ok: false, stale: resp.status === 404, error: data.error || '没有保存成功，请重试' }
+  } catch {
+    return { ok: false, stale: false, error: '连接中断，请重试' }
+  }
 }
 
 export const wsApi = {

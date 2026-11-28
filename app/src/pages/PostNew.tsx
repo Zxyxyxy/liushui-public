@@ -40,6 +40,9 @@ export function PostNew() {
   })
   const [toolQ, setToolQ] = useState('')
   const [busy, setBusy] = useState(false)
+  const [postReward, setPostReward] = useState<number | null>(null)
+
+  useEffect(() => { postApi.stats().then((stats) => setPostReward(stats?.post_reward ?? null)) }, [])
 
   // 从结果卡片过来：工具、场景、标题、摘要先填好
   useEffect(() => {
@@ -101,7 +104,8 @@ export function PostNew() {
       <Link to="/community" className="text-xs text-ink-400 hover:text-water-700">← 返回社区</Link>
       <h1 className="mt-3 text-2xl font-bold tracking-tight text-ink-900">写经验帖</h1>
       <p className="mt-1 text-xs text-ink-400">
-        手机号、邮箱、证件号会在发布时自动隐去。姓名、学校这类信息请自己检查一遍。每天第一篇送 30 积分。
+        手机号、邮箱、证件号会在发布时自动隐去。姓名、学校这类信息请自己检查一遍。
+        {postReward !== null && (postReward > 0 ? `每天第一篇送 ${postReward} 积分。` : '当前无发帖积分奖励。')}
       </p>
 
       <div className="glass-deep mt-5 space-y-4 p-5 sm:p-6">

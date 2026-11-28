@@ -4,12 +4,17 @@ import json, os, sys, tempfile, threading, types, uuid
 from pathlib import Path
 HERE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HERE))
-os.chdir(HERE)
-os.environ.setdefault('OPENAI_API_KEY', 'sk-test')
-for k in ('BOCHA_API_KEY', 'TAVILY_API_KEY', 'SEARCH_PROVIDER', 'ALLOW_OVERSEAS_SEARCH'):
-    os.environ.pop(k, None)
+TEST_DIR = Path(tempfile.mkdtemp())
+os.chdir(TEST_DIR)
+os.environ['LIUSHUI_DB_PATH'] = str(TEST_DIR / 't.db')
+os.environ['AUTH_SECRET'] = 'isolated-credit-test-secret'
+os.environ['OPENAI_API_KEY'] = 'sk-test'
+for k in ('DASHSCOPE_API_KEY', 'DEEPSEEK_API_KEY', 'OPENAI_BASE_URL',
+          'BOCHA_API_KEY', 'TAVILY_API_KEY', 'SEARCH_PROVIDER', 'ALLOW_OVERSEAS_SEARCH'):
+    os.environ[k] = ''
+import model_settings
+model_settings.PATH = TEST_DIR / 'model-settings.json'
 import db
-db.DB_PATH = Path(tempfile.mkdtemp()) / 't.db'
 import simple_server as srv
 db.init_db()
 from graph import agent
@@ -69,13 +74,15 @@ check('并发扣费：恰好成功 10 次', sum(res) == 10, str(sum(res)))
 check('并发扣费：余额为 0，不会变负', db.get_balance(uc) == 0)
 
 from skill_executor import SkillResult
-body = {'run_skill': {'skill_id': 'jd-match', 'fields': {'resume': {'text': 'r'}, 'jd': {'text': 'j'}}}}
-cost = srv.skills_dict['jd-match'].credits
+# 通用执行器的扣费/退款契约；JD 匹配现在走独立的结构化校验管线，
+# 不能再用单字符 JD + execute 的 mock 测它（专用管线另有集成回归）。
+body = {'run_skill': {'skill_id': 'excel-formula', 'fields': {'formula': {'text': '=SUM(A1:A3)'}}}}
+cost = srv.skills_dict['excel-formula'].credits
 srv.skill_executor.execute = lambda sid, p, max_tokens=8000: SkillResult(True, '## ok', 20)
 b0 = db.get_balance(ua)
 evs = sse(cl.post('/api/chat/stream', headers=ha, json=body))
-check('成功运行：扣费一次', db.get_balance(ua) == b0 - cost and evs[-1]['type'] == 'done', f'{b0}->{db.get_balance(ua)}')
-check('done 带服务端余额', evs[-1]['balance'] == db.get_balance(ua))
+check('成功运行：扣费一次', db.get_balance(ua) == b0 - cost and evs[-1]['type'] == 'done', f'{b0}->{db.get_balance(ua)}; event={evs[-1]}')
+check('done 带服务端余额', evs[-1].get('balance') == db.get_balance(ua))
 led = cl.get('/api/credits', headers=ha).get_json()['ledger']
 check('流水里有「运行 xxx」', any('运行' in l['title'] and l['amount'] == -cost for l in led))
 
@@ -92,11 +99,20 @@ sse(cl.post('/api/chat/stream', headers=ha, json=body))
 check('执行抛异常：积分退回', db.get_balance(ua) == b2)
 
 srv.skill_executor.execute = lambda sid, p, max_tokens=8000: SkillResult(True, '## ok', 20)
+# 断开 SSE 连接会让后台任务继续；只有显式取消才退款。
+import time
+srv.skill_executor.execute = lambda sid, p, max_tokens=8000: (time.sleep(0.2) or SkillResult(True, '## ok', 20))
 b3 = db.get_balance(ua)
 resp = cl.post('/api/chat/stream', headers=ha, json=body, buffered=False)
-it = iter(resp.response); next(it)
+it = iter(resp.response)
+chunk = next(it)
+job = json.loads((chunk.decode() if isinstance(chunk, bytes) else chunk).split('data: ', 1)[1])['job_id']
+cl.post('/api/chat/cancel', headers=ha, json={'job_id': job})
 resp.close()
-check('中途取消：积分退回', db.get_balance(ua) == b3, f'{b3}->{db.get_balance(ua)}')
+for _ in range(30):
+    if db.get_balance(ua) == b3: break
+    time.sleep(0.02)
+check('显式取消：积分退回', db.get_balance(ua) == b3, f'{b3}->{db.get_balance(ua)}')
 
 called = {'n': 0}
 srv.skill_executor.execute = lambda sid, p, max_tokens=8000: (called.__setitem__('n', called['n'] + 1) or SkillResult(True, 'x', 1))

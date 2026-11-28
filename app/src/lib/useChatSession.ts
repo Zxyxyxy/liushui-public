@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { useApp } from '../store/AppContext'
 import { useAuth } from '../store/AuthContext'
 import { useSkills } from '../store/SkillsContext'
+import { subscribeProgressChange } from './progressReview'
 import type { BubbleActions } from '../components/ChatBubble'
 import {
   sendChatStream,
@@ -11,6 +12,7 @@ import {
   checkUploadable,
   wsApi,
   fetchChatHistory,
+  progressApi,
   fetchLiveTurn,
   followTurn,
   cancelTurn,
@@ -78,8 +80,18 @@ export function useChatSession({ threadId, onThreadCreated, onThreadsChanged, pe
   // 最近一次表单里手写的输入：给「重新运行」「猜你想做」预填用
   const [lastInputs, setLastInputs] = useState<Record<string, string> | undefined>(undefined)
   const [saveArt, setSaveArt] = useState<ChatArtifact | null>(null)
-  // 回答下面待确认的求职进度：只存在当前页面，处理完或换会话就没了，不落库
-  const [progress, setProgress] = useState<{ thread: string; at: number; items: ProgressItem[] } | null>(null)
+  // 回答下面待确认的进度：后台识别、存在服务端的待确认队列里（pid 是队列编号），切走刷新也不丢。
+  // thread 为空串表示新对话第一轮、还没拿到编号
+  const [progress, setProgress] = useState<{ pid: string; thread: string; at: number; items: ProgressItem[] } | null>(null)
+  const reviewedProgress = useRef(new Set<string>())
+  useEffect(() => {
+    reviewedProgress.current.clear()
+    return subscribeProgressChange((change) => {
+      if (change.userId !== user?.id) return
+      reviewedProgress.current.add(change.id)
+      setProgress((p) => p?.pid === change.id ? null : p)
+    })
+  }, [user?.id])
   // 待发送的附件：上传中 / 已就绪 / 失败
   const [atts, setAtts] = useState<Attachment[]>([])
   const uploadsRef = useRef<Record<string, () => void>>({})
@@ -138,6 +150,7 @@ export function useChatSession({ threadId, onThreadCreated, onThreadsChanged, pe
     const sig = `${user.id}|${threadId ?? 'new'}`
     const same = loadedRef.current === sig
     loadedRef.current = sig
+    if (!same) setProgress(null)
     if (!threadId) {
       // 同一个新对话里 effect 重跑时不能清空（开发模式 StrictMode 会把挂载时的 effect 跑两遍）：
       // 首页带来的首条消息这时已经发出、正在生成，清掉后回答无处可写，界面会停在欢迎页
@@ -167,6 +180,11 @@ export function useChatSession({ threadId, onThreadCreated, onThreadsChanged, pe
         const f = h[h.length - 1]?.form
         if (f && !live) setForm({ skillId: f.skillId, prefill: f.prefill })
         if (live) resume(live)
+        // 这段对话里还有没确认的进度：带出来
+        else progressApi.pending(threadId).then((rows) => {
+          const row = rows.find((r) => !reviewedProgress.current.has(r.id))
+          if (row && alive) setProgress({ pid: row.id, thread: threadId, at: Date.now(), items: row.items })
+        })
       }
     })
     return () => {
@@ -344,6 +362,9 @@ export function useChatSession({ threadId, onThreadCreated, onThreadsChanged, pe
         } else if (ev.type === 'skill_form' && ev.skill_id) {
           // 模型想用这个工具：不直接运行，把它问到的信息预填成表单，等用户检查后点运行
           setForm({ skillId: ev.skill_id, prefill: ev.prefill })
+        } else if (ev.type === 'progress' && ev.id && ev.items?.length && !reviewedProgress.current.has(ev.id)) {
+          // 后台识别和回答同时在跑：识别先好就先弹出来，不用等回答写完
+          setProgress({ pid: ev.id, thread: threadId ?? '', at: Date.now(), items: ev.items })
         } else if (ev.type === 'skill_choice') {
           patchLast((l) => ({ ...l, choice: { skill_ids: ev.skill_ids ?? [], prefill: ev.prefill ?? {} } }))
         } else if (ev.type === 'done') {
@@ -365,13 +386,19 @@ export function useChatSession({ threadId, onThreadCreated, onThreadsChanged, pe
           refreshThreads().then(() => setPendingTitle(null))
           if (ev.artifacts?.length) settleArtifacts(ev.artifacts)
           cbRef.current.onTurnDone?.(ev.artifacts ?? [])
-          // 回答已经显示出来了，再单独去识别进度：不拖慢回答。识别回来时用户已经切走就不显示
+          // 进度识别在后台和回答同时跑：中途已经推过来的，补上对话编号；还没到的，回答结束后去队列里取一次
           const tid = ev.thread_id || threadId
           if (opts.checkProgress && tid) {
+            setProgress((p) => (p && !p.thread ? { ...p, thread: tid } : p))
             const at = Date.now()
-            wsApi.progress(tid).then((items) => {
-              if (items.length && viewRef.current === tid) setProgress({ thread: tid, at, items })
-            })
+            // 识别可能比回答慢几秒：等一会儿再取，取不到就算这一轮没有进度
+            window.setTimeout(() => {
+              progressApi.pending(tid).then((rows) => {
+                const row = rows.find((r) => !reviewedProgress.current.has(r.id))
+                if (!row || viewRef.current !== tid) return
+                setProgress((p) => (p && p.pid === row.id ? p : { pid: row.id, thread: tid, at, items: row.items }))
+              })
+            }, 1500)
           }
         } else if (ev.type === 'error') {
           opts.onError(ev.message ?? '未知错误')
@@ -442,7 +469,8 @@ export function useChatSession({ threadId, onThreadCreated, onThreadsChanged, pe
     )
   }
 
-  async function send(text?: string, retryAtts?: Attachment[]) {
+  /** opts.scene：新对话在发出前才定下场景（先识别再发）时，用它覆盖这一次的场景 */
+  async function send(text?: string, retryAtts?: Attachment[], opts?: { scene?: string }) {
     const msg = (text ?? q).trim()
     // 重试时沿用上一次的附件；正常发送用当前已就绪的附件
     const sentAtts = retryAtts ?? atts.filter((a) => a.id)
@@ -462,7 +490,7 @@ export function useChatSession({ threadId, onThreadCreated, onThreadsChanged, pe
     setAtts([])
 
     await runStream(
-      (signal) => sendChatStream(msg, threadId, { signal, attachments: sentAtts.map((a) => a.id!), scene }),
+      (signal) => sendChatStream(msg, threadId, { signal, attachments: sentAtts.map((a) => a.id!), scene: opts?.scene ?? scene }),
       {
         pendingTitle: (msg || `📎 ${sentAtts[0]?.name ?? ''}`).slice(0, 30),
         checkProgress: true,
@@ -529,7 +557,7 @@ export function useChatSession({ threadId, onThreadCreated, onThreadsChanged, pe
     const ws = await wsApi.prefill(skillId, hint, prefill ?? {})
     const added = ws?.prefill ?? {}
     setForm({ skillId, prefill: Object.keys(added).length ? { ...(prefill ?? {}), ...added } : prefill })
-    if (ws?.from) toast(`已从工作台带入${ws.from}，检查后再运行`, 'info')
+    if (ws?.from) toast(`已从进展中带入${ws.from}，检查后再运行`, 'info')
     stickRef.current = true
   }
 
@@ -590,6 +618,8 @@ export function useChatSession({ threadId, onThreadCreated, onThreadsChanged, pe
 
   return {
     threadId,
+    // Prevent previewing the previous account/thread while the history effect is catching up.
+    historyReady: !!user && (loadedRef.current === `${user.id}|${threadId ?? 'new'}` || (!!threadId && ownThread.current === threadId)),
     // 状态
     messages, q, setQ, sending, loading, missing, failure, toolProgress,
     form, setForm, lastInputs, saveArt, setSaveArt, progress, setProgress, pendingTitle,

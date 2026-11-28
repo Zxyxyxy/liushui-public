@@ -68,7 +68,9 @@ def current_user() -> Optional[dict]:
         data = _get_serializer().loads(header[7:].strip(), max_age=TOKEN_MAX_AGE)
     except (BadSignature, SignatureExpired):
         return None
-    return get_user_by_id(data.get("uid", ""))
+    user = get_user_by_id(data.get("uid", ""))
+    from admin_api import user_allowed
+    return user if user and user_allowed(user['id']) else None
 
 
 def auth_required_response():
@@ -102,7 +104,7 @@ def verify_password(password: str, stored: str) -> bool:
 _DUMMY_HASH = hash_password("dummy-password-for-timing")
 
 
-# ── 失败次数限制（进程内，目前只用在注册接口）──────────────────────
+# ── 登录 / 注册失败次数限制（进程内）──────────────────────────
 # 单进程够内测用。上多实例时要换成共享存储（Redis 之类），否则每个进程各算各的。
 
 _fail_log: Dict[str, List[float]] = {}
@@ -133,7 +135,9 @@ def _too_many():
 # ── 接口 ────────────────────────────────────────────────────
 
 def _public(user: dict) -> dict:
-    return {"id": user["id"], "email": user["email"], "nickname": user["nickname"]}
+    from admin_api import admin_for_user
+    return {"id": user["id"], "email": user["email"], "nickname": user["nickname"],
+            "admin": admin_for_user(user['id'])}
 
 
 def _normalize_email(raw) -> str:
@@ -175,6 +179,10 @@ def register():
         status = 409 if e.code == "email_taken" else 400
         return jsonify({"success": False, "code": e.code, "error": e.message}), status
 
+    from admin_api import user_allowed, record_login
+    if not user_allowed(user['id']):
+        return jsonify(success=False, error='账号已被限制，请联系管理员'), 403
+    record_login(user['id'])
     return jsonify({"success": True, "token": issue_token(user["id"]), "user": _public(user)})
 
 
@@ -184,13 +192,28 @@ def login():
     email = _normalize_email(data.get("email"))
     password = data.get("password") or ""
 
-    # 登录不限失败次数、不锁定（产品决定）。注册接口仍按 IP 限制，防止批量试邀请码
+    # 统一入口按 IP 限制失败尝试，不再暴露独立管理员密码入口。
+    from admin_api import admin_for_user
+    if not isinstance(password, str):
+        return jsonify(success=False,error='邮箱或密码不对'),401
     user = get_user_by_email(email) if len(password) <= MAX_PASSWORD else None
+    key='login:'+_client_ip()
+    if _blocked(key): return _too_many()
     ok = verify_password(password, user["password_hash"] if user else _DUMMY_HASH)
     if not (user and ok):
+        _record_fail(key)
         return jsonify({"success": False, "code": "bad_credentials",
                         "error": "邮箱或密码不对"}), 401
 
+    from admin_api import user_allowed, record_login
+    if not user_allowed(user['id']):
+        return jsonify(success=False, error='账号已被限制，请联系管理员'), 403
+    record_login(user['id'])
+    admin=admin_for_user(user['id'])
+    if admin:
+        from db import _conn
+        from commerce import audit
+        with _conn() as c: audit(c,admin['id'],'管理员登录',user['id'],'统一账号登录')
     return jsonify({"success": True, "token": issue_token(user["id"]), "user": _public(user)})
 
 

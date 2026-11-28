@@ -8,13 +8,14 @@
 """
 
 import json
+import os
 import sqlite3
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
-DB_PATH = Path(__file__).parent / "liushui.db"
+DB_PATH = Path(os.environ.get("LIUSHUI_DB_PATH", Path(__file__).parent / "liushui.db"))
 
 
 def _conn() -> sqlite3.Connection:
@@ -126,6 +127,7 @@ def init_db() -> None:
             );
             CREATE INDEX IF NOT EXISTS idx_uploads_user ON uploads(user_id, expires_at);
         """)
+        conn.execute("CREATE TABLE IF NOT EXISTS content_moderation (kind TEXT NOT NULL, content_id TEXT NOT NULL, status TEXT NOT NULL, reason TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(kind,content_id))")
         # 老库补列：digest_off=1 表示用户取消了每日开屏卡片（AI 日报 + 当日日程）
         cols = {r["name"] for r in conn.execute("PRAGMA table_info(user_prefs)")}
         if "digest_off" not in cols:
@@ -138,6 +140,8 @@ def init_db() -> None:
             _backfill_thread_scene(conn)
         conn.execute("CREATE INDEX IF NOT EXISTS idx_threads_scene ON chat_threads(user_id, scene, updated_at DESC)")
 
+    from commerce import init_tables
+    init_tables()
 
 def _backfill_thread_scene(conn) -> None:
     """老对话的场景：取它产出的工具结果里最多的那个场景（ws_outputs 记了结果出自哪个对话）。
@@ -230,7 +234,7 @@ def get_reviews(skill_id: str, limit: int = 50) -> list[dict]:
     with _conn() as conn:
         rows = conn.execute(
             "SELECT id, skill_id, user_id, nickname, rating, text, verified, created_at "
-            "FROM reviews WHERE skill_id=? ORDER BY created_at DESC LIMIT ?",
+            "FROM reviews WHERE skill_id=? AND id NOT IN (SELECT content_id FROM content_moderation WHERE kind='review' AND status='hidden') ORDER BY created_at DESC LIMIT ?",
             (skill_id, limit),
         ).fetchall()
     return [
@@ -252,13 +256,13 @@ def get_review_stats(skill_id: str) -> Optional[dict]:
     """返回 {avg_rating, count, dist} 供前端渲染星级分布。"""
     with _conn() as conn:
         row = conn.execute(
-            "SELECT COUNT(*) as cnt, AVG(rating) as avg FROM reviews WHERE skill_id=?",
+            "SELECT COUNT(*) as cnt, AVG(rating) as avg FROM reviews WHERE skill_id=? AND id NOT IN (SELECT content_id FROM content_moderation WHERE kind='review' AND status='hidden')",
             (skill_id,),
         ).fetchone()
         if not row or row["cnt"] == 0:
             return None
         dist_rows = conn.execute(
-            "SELECT rating, COUNT(*) as n FROM reviews WHERE skill_id=? GROUP BY rating",
+            "SELECT rating, COUNT(*) as n FROM reviews WHERE skill_id=? AND id NOT IN (SELECT content_id FROM content_moderation WHERE kind='review' AND status='hidden') GROUP BY rating",
             (skill_id,),
         ).fetchall()
     total = row["cnt"]
@@ -310,10 +314,8 @@ def register_user(email: str, password_hash: str, nickname: str, invite_code: st
                 "VALUES (?,?,?,?,?,?)",
                 (uid, email, password_hash, nickname, invite_code, now),
             )
-            conn.execute(
-                "INSERT INTO ledger(user_id, amount, kind, title, ref, created_at) VALUES (?,?,?,?,?,?)",
-                (uid, INITIAL_CREDITS, "grant", "新用户体验积分", "initial", now),
-            )
+            from commerce import _grant, rules
+            _grant(conn, uid, rules(conn)["signup"], "新用户体验积分", "initial", "gift")
     except sqlite3.IntegrityError:
         # 并发注册同一邮箱，被 UNIQUE 约束挡下（事务已回滚，邀请码没被消耗）
         raise RegisterError("email_taken", "这个邮箱已经注册过了，直接登录就行")
@@ -500,26 +502,20 @@ def _balance(conn, user_id: str) -> int:
 
 
 def get_balance(user_id: str) -> int:
-    with _conn() as conn:
-        return _balance(conn, user_id)
+    from commerce import balance
+    return balance(user_id)
 
 
 def grant_credits(user_id: str, amount: int, title: str, ref: str) -> bool:
     """发放积分。同一个 ref 只会发一次，返回这次是否真的发了。"""
-    now = datetime.now(timezone.utc).isoformat()
-    try:
-        with _conn() as conn:
-            conn.execute(
-                "INSERT INTO ledger(user_id, amount, kind, title, ref, created_at) VALUES (?,?,?,?,?,?)",
-                (user_id, amount, "grant", title, ref, now))
-        return True
-    except sqlite3.IntegrityError:
-        return False
+    from commerce import grant
+    return grant(user_id, amount, title, ref)
 
 
 def ensure_initial_grant(user_id: str) -> None:
     """没领过初始积分的账号补发一次（老账号启动时走这里，幂等）。"""
-    grant_credits(user_id, INITIAL_CREDITS, "新用户体验积分", "initial")
+    from commerce import rules
+    grant_credits(user_id, rules()["signup"], "新用户体验积分", "initial")
 
 
 def spend_credits(user_id: str, amount: int, title: str, ref: str) -> int:
@@ -528,49 +524,14 @@ def spend_credits(user_id: str, amount: int, title: str, ref: str) -> int:
     判断余额和写流水在同一个写事务里（BEGIN IMMEDIATE 先拿写锁），
     两个请求同时来也不会把余额扣成负数。同一个 ref 重复调用不会重复扣。
     """
-    now = datetime.now(timezone.utc).isoformat()
-    conn = _conn()
-    try:
-        conn.isolation_level = None
-        conn.execute("BEGIN IMMEDIATE")
-        try:
-            dup = conn.execute("SELECT 1 FROM ledger WHERE user_id=? AND kind='spend' AND ref=?",
-                               (user_id, ref)).fetchone()
-            bal = _balance(conn, user_id)
-            if dup:
-                conn.execute("COMMIT")
-                return bal
-            if bal < amount:
-                conn.execute("ROLLBACK")
-                raise InsufficientCredits(bal, amount)
-            conn.execute(
-                "INSERT INTO ledger(user_id, amount, kind, title, ref, created_at) VALUES (?,?,?,?,?,?)",
-                (user_id, -amount, "spend", title, ref, now))
-            conn.execute("COMMIT")
-            return bal - amount
-        except InsufficientCredits:
-            raise
-        except Exception:
-            conn.execute("ROLLBACK")
-            raise
-    finally:
-        conn.close()
+    from commerce import spend
+    return spend(user_id, amount, title, ref)
 
 
 def refund_credits(user_id: str, ref: str, title: str) -> int:
     """退还 ref 对应的那笔扣费。没扣过或已退过则什么都不做。返回当前余额。"""
-    now = datetime.now(timezone.utc).isoformat()
-    with _conn() as conn:
-        row = conn.execute("SELECT amount FROM ledger WHERE user_id=? AND kind='spend' AND ref=?",
-                           (user_id, ref)).fetchone()
-        if row:
-            try:
-                conn.execute(
-                    "INSERT INTO ledger(user_id, amount, kind, title, ref, created_at) VALUES (?,?,?,?,?,?)",
-                    (user_id, -row["amount"], "refund", title, ref, now))
-            except sqlite3.IntegrityError:
-                pass   # 已经退过
-        return _balance(conn, user_id)
+    from commerce import refund
+    return refund(user_id, ref, title)
 
 
 def list_ledger(user_id: str, limit: int = 30) -> list:

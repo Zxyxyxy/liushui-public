@@ -59,13 +59,13 @@ export function SaveToWorkspace({ art, onClose }: { art: ChatArtifact | null; on
     if (!ok) { toast('没保存成功，稍后再试', 'warn'); return }
     toast(`${art.name} 的结果已归到这条${w.item}`)
     onClose()
-    // 已经在这个场景页里：留在当前对话，左边打开这条记录；否则进这个场景
-    if (loc.pathname === `/s/${kind}`) {
+    // 已经在工作台里：留在当前对话，打开进度看板定位到这条记录；否则进这个场景
+    if (loc.pathname === '/workspace') {
       const q = new URLSearchParams(loc.search)
       q.set('target', targetId!)
       nav(`${loc.pathname}?${q}`, { replace: true })
     } else {
-      nav(`/s/${kind}?target=${encodeURIComponent(targetId!)}`)
+      nav(`/workspace?scene=${kind}&target=${encodeURIComponent(targetId!)}`)
     }
   }
 
@@ -76,8 +76,8 @@ export function SaveToWorkspace({ art, onClose }: { art: ChatArtifact | null; on
       <h3 className="text-lg font-bold text-ink-900">归到哪条{w.item}？</h3>
       <p className="mt-1 text-xs leading-relaxed text-ink-400">
         {art.output_id
-          ? `这份结果已经自动存进你的${w.ws}工作台。选一条${w.item}，它就会出现在${w.where}下面。`
-          : '这份结果是旧版生成的，没有存进工作台。重新运行一次就会自动保存。'}
+          ? `这份结果已经自动保存在「进展」里。选一条${w.item}，它就会出现在${w.where}下面。`
+          : '这份结果是旧版生成的，没有保存在「进展」里。重新运行一次就会自动保存。'}
       </p>
 
       {art.output_id && (

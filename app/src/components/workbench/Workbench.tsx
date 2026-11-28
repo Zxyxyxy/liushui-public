@@ -2,7 +2,8 @@
  * 工作台的各个部件：目标栏、投递看板与日程、工具结果、收藏、数据统计。
  * 原来都写在 pages/Workspace.tsx 里，拆出来给工作台页和场景页共用。
  */
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Link, useNavigate } from 'react-router-dom'
 import { useSkills } from '../../store/SkillsContext'
 import { usePosts } from '../../lib/usePosts'
@@ -13,6 +14,7 @@ import { Empty, Modal, stag } from '../../components/ui/Ui'
 import { Select } from '../../components/ui/Select'
 import { DownloadMenu } from '../../components/DownloadMenu'
 import { Markdown } from '../../lib/markdown'
+import { fetchExport } from '../../lib/exportDoc'
 import { checkUploadable, uploadFile, wsApi, type WsEvent, type WsFull, type WsStats, type WsOutput, type WsSummary, type WsTarget } from '../../lib/api'
 
 
@@ -160,7 +162,7 @@ export function GoalBar({ ws, onSaved }: { ws: WsFull; onSaved: () => void }) {
 
 type View = 'pipeline' | 'list'
 type ListFilter = 'active' | 'closed' | 'all'
-const VIEW_KEY = 'liushui.ws.view'
+const VIEW_KEY = 'liushui.ws.pipeline-view'
 
 /** 结束态：已拿 offer 和已结束。看板上照样占一列，列表默认不显示「已结束」 */
 const isClosed = (stage: string) => stage === 'closed'
@@ -171,10 +173,8 @@ function stageTone(stage: string) {
   return 'bg-water-100 text-water-700'
 }
 
-export function Overview({ ws, reload, focus, stacked = false, highlight = null }: {
+export function Overview({ ws, reload, focus, highlight = null }: {
   ws: WsFull; reload: () => Promise<void>; focus: string | null
-  /** 场景页左栏比较窄：看板占满宽，日程和待办并排放在下面 */
-  stacked?: boolean
   /** 对话里的结果刚归到这条：高亮一下，让人看见结果去了哪 */
   highlight?: string | null
 }) {
@@ -182,7 +182,9 @@ export function Overview({ ws, reload, focus, stacked = false, highlight = null 
   const [adding, setAdding] = useState<string | null>(null)   // 新建时预选的阶段
   const terms = termsOf(ws)
   const [editing, setEditing] = useState<WsTarget | null>(null)
-  const [view, setView] = useState<View>(() => (localStorage.getItem(VIEW_KEY) === 'list' ? 'list' : 'pipeline'))
+  const [view, setView] = useState<View>(() => {
+    try { return localStorage.getItem(VIEW_KEY) === 'list' ? 'list' : 'pipeline' } catch { return 'pipeline' }
+  })
   const [flash, setFlash] = useState<string | null>(null)   // 刚移动的卡片短暂高亮
   const [filter, setFilter] = useState<ListFilter>('active')
   // 拖动中：先在本地改阶段，界面马上跟手；服务端失败再刷回来
@@ -214,11 +216,7 @@ export function Overview({ ws, reload, focus, stacked = false, highlight = null 
   }
 
   return (
-    <div className="space-y-4">
-      <WeekStrip ws={ws} />
-
-      <div className={`grid gap-4 ${stacked ? '' : 'lg:grid-cols-[1fr_340px]'}`}>
-        <div className="glass min-w-0 p-5">
+    <div className="glass min-w-0 p-5">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div>
               <p className="text-sm font-bold text-ink-900">我的{terms.item}</p>
@@ -246,13 +244,6 @@ export function Overview({ ws, reload, focus, stacked = false, highlight = null 
           ) : (
             <TargetList ws={ws} targets={targets} filter={filter} setFilter={setFilter} onOpen={setEditing} />
           )}
-        </div>
-
-        <div className={stacked ? 'grid gap-4 md:grid-cols-2 md:items-start' : 'space-y-4'}>
-          <Events ws={ws} reload={reload} />
-          <Todos ws={ws} reload={reload} />
-        </div>
-      </div>
 
       {adding && <TargetModal ws={ws} initialStage={adding} onClose={() => setAdding(null)} onSaved={() => { setAdding(null); reload() }} />}
       {editing && <TargetModal ws={ws} target={editing} reload={reload} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); reload() }} />}
@@ -485,45 +476,6 @@ function TargetList({ ws, targets, filter, setFilter, onOpen }: {
   )
 }
 
-/** 工作台顶部的「这周要做的」：未来 7 天的日程和到期待办，过期的标红 */
-function WeekStrip({ ws }: { ws: WsFull }) {
-  const end = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10)
-  const orgOf = (id: string | null) => ws.targets.find((t) => t.id === id)?.org
-  const items = [
-    ...ws.events.filter((e) => !e.done && e.date.slice(0, 10) <= end)
-      .map((e) => ({ id: e.id, date: e.date.slice(0, 10), icon: EVENT_KIND[e.kind].icon, title: e.title, org: orgOf(e.target_id) })),
-    ...ws.todos.filter((t) => !t.done && t.due && t.due.slice(0, 10) <= end)
-      .map((t) => ({ id: t.id, date: t.due.slice(0, 10), icon: '☑️', title: t.text, org: orgOf(t.target_id) })),
-  ].sort((a, b) => a.date.localeCompare(b.date))
-  if (items.length === 0) return null
-  const overdue = items.filter((x) => x.date < today()).length
-
-  return (
-    <div className="glass p-4">
-      <div className="mb-2.5 flex items-baseline gap-2">
-        <p className="text-sm font-bold text-ink-900">这周要做的</p>
-        <span className="text-xs text-ink-400">{items.length} 项{overdue ? <span className="text-accent-coral"> · {overdue} 项已过期</span> : ''}</span>
-      </div>
-      <div className="flex gap-2 overflow-x-auto pb-1">
-        {items.map((x) => <WeekItem key={x.id} {...x} />)}
-      </div>
-    </div>
-  )
-}
-
-function WeekItem({ date, icon, title, org }: { date: string; icon: string; title: string; org?: string }) {
-  const d = new Date(date + 'T00:00:00')
-  const diff = Math.round((d.getTime() - new Date(today() + 'T00:00:00').getTime()) / 86400000)
-  const when = diff < 0 ? `过期 ${-diff} 天` : diff === 0 ? '今天' : diff === 1 ? '明天' : `周${'日一二三四五六'[d.getDay()]}`
-  return (
-    <div className={`w-44 shrink-0 rounded-xl border px-3 py-2 ${diff < 0 ? 'border-accent-coral/40 bg-accent-coral/5' : diff <= 1 ? 'border-water-300 bg-water-50' : 'border-water-100 bg-white/70'}`}>
-      <p className={`text-[11px] font-semibold ${diff < 0 ? 'text-accent-coral' : 'text-water-700'}`}>{when} · {date.slice(5)}</p>
-      <p className="mt-0.5 truncate text-sm text-ink-800">{icon} {title}</p>
-      {org && <p className="truncate text-[11px] text-ink-400">{org}</p>}
-    </div>
-  )
-}
-
 /** 新建或编辑一条投递；编辑时下面列出它的日期、待办和工具结果 */
 // 能当作「投递用的简历」的：用户自己存的原文，加上简历类工具的结果（那些是优化报告，不是能直接投的简历）
 // 留学这边是文书：用户存的原文，加上文书类工具生成的版本
@@ -603,7 +555,9 @@ function TargetModal({ ws, target, initialStage, onClose, onSaved, reload }: {
   const [adding, setAdding] = useState(false)
   const all = [...added, ...ws.outputs]
   const docs = DOC_SKILLS[ws.kind]
-  const resumes = docs ? [...all.filter((o) => o.skill_id === DOC_SOURCE[ws.kind]), ...all.filter((o) => docs.has(o.skill_id))] : []
+  // 简历修改第一步的诊断卡片不是简历，不进下拉框
+  const resumes = docs ? [...all.filter((o) => o.skill_id === DOC_SOURCE[ws.kind]),
+    ...all.filter((o) => docs.has(o.skill_id) && !o.skill_name.endsWith('· 诊断'))] : []
   const full = hasPipelineData(ws.kind)
   const log = target ? ws.stage_log.filter((l) => l.target_id === target.id) : []
   const stageLabel = (id: string) => ws.stages.find((s) => s.id === id)?.label ?? id
@@ -756,7 +710,7 @@ function TargetModal({ ws, target, initialStage, onClose, onSaved, reload }: {
             <div>
               <p className="text-xs font-semibold text-ink-600">相关对话</p>
               {threads.map((x) => (
-                <Link key={x.thread_id} to={`/chat/${x.thread_id}`} className="mt-1 block text-xs text-ink-600 hover:text-water-700">
+                <Link key={x.thread_id} to={`/workspace?thread=${encodeURIComponent(x.thread_id)}`} className="mt-1 block text-xs text-ink-600 hover:text-water-700">
                   💬 {x.title || '对话'}
                   {x.summary && <span className="text-ink-400"> · {x.summary}</span>}
                   <span className="ml-1 text-water-600">接着聊 →</span>
@@ -770,7 +724,7 @@ function TargetModal({ ws, target, initialStage, onClose, onSaved, reload }: {
               {outputs.map((o) => (
                 <p key={o.id} className="mt-1 text-xs text-ink-600">
                   {o.skill_name} <span className="text-ink-400">· {shortDate(o.created_at)}</span>
-                  {o.thread_id && <Link to={`/chat/${o.thread_id}`} className="ml-1.5 text-water-600 hover:underline">回到对话 →</Link>}
+                  {o.thread_id && <Link to={`/workspace?thread=${encodeURIComponent(o.thread_id)}`} className="ml-1.5 text-water-600 hover:underline">回到对话 →</Link>}
                 </p>
               ))}
             </div>
@@ -802,7 +756,7 @@ const EVENT_KINDS: Record<Kind, WsEvent['kind'][]> = {
   study: ['deadline', 'test', 'other'],
 }
 
-function Events({ ws, reload }: { ws: WsFull; reload: () => void }) {
+export function Events({ ws, reload }: { ws: WsFull; reload: () => void }) {
   const [title, setTitle] = useState('')
   const [date, setDate] = useState('')
   const [kind, setKind] = useState<WsEvent['kind']>(EVENT_DEFAULT[ws.kind])
@@ -865,7 +819,7 @@ function Events({ ws, reload }: { ws: WsFull; reload: () => void }) {
   )
 }
 
-function Todos({ ws, reload }: { ws: WsFull; reload: () => void }) {
+export function Todos({ ws, reload }: { ws: WsFull; reload: () => void }) {
   const [draft, setDraft] = useState('')
   // 留学每所学校都有一份同名清单（推荐信、成绩单……），后面标上是哪一所
   const orgOf = (id: string | null) => ws.targets.find((x) => x.id === id)?.org
@@ -906,15 +860,16 @@ function Todos({ ws, reload }: { ws: WsFull; reload: () => void }) {
 
 /* ─────────────── 工具结果 ─────────────── */
 
-export function Outputs({ ws, reload }: { ws: WsFull; reload: () => void }) {
+export function Outputs({ ws, reload, onContinue }: { ws: WsFull; reload: () => void; onContinue?: (output: WsOutput) => void }) {
   const { skillsMap } = useSkills()
   const nav = useNavigate()
   const [all, setAll] = useState<WsOutput[] | null>(null)
   const [scope, setScope] = useState<'ws' | 'all'>('ws')
   const [open, setOpen] = useState<WsOutput | null>(null)
+  const closePreview = useCallback(() => setOpen(null), [])
 
   useEffect(() => { if (scope === 'all' && !all) wsApi.outputs().then((o) => setAll(o ?? [])) }, [scope, all])
-  const items = scope === 'ws' ? ws.outputs : all ?? []
+  const items = (scope === 'ws' ? ws.outputs : all ?? []).filter((o) => !isSourceMaterial(o))
   const orgOf = (id: string | null) => ws.targets.find((t) => t.id === id)
 
   async function show(o: WsOutput) {
@@ -929,7 +884,7 @@ export function Outputs({ ws, reload }: { ws: WsFull; reload: () => void }) {
           <p className="text-sm font-bold text-ink-900">工具结果</p>
         </div>
         <div className="flex gap-1 rounded-full border border-water-200/70 bg-white/60 p-1">
-          {([['ws', '这个工作台'], ['all', '全部运行历史']] as const).map(([k, l]) => (
+          {([['ws', '当前场景'], ['all', '全部运行历史']] as const).map(([k, l]) => (
             <button key={k} onClick={() => setScope(k)} className={`rounded-full px-3 py-1 text-xs font-semibold ${scope === k ? 'bg-water-500 text-white' : 'text-ink-500'}`}>{l}</button>
           ))}
         </div>
@@ -955,7 +910,7 @@ export function Outputs({ ws, reload }: { ws: WsFull; reload: () => void }) {
                   <p className="mt-0.5 text-[11px] text-ink-300 tabular-nums">{shortDate(o.created_at)} · {o.credits} 积分</p>
                 </button>
                 <div className="flex shrink-0 flex-col gap-1 sm:flex-row">
-                  {o.thread_id && <button onClick={() => nav(`/chat/${o.thread_id}`)} className="btn-quiet px-2.5 py-1.5 text-xs">回到对话</button>}
+                  {o.thread_id && <button onClick={() => nav(`/workspace?thread=${encodeURIComponent(o.thread_id!)}`)} className="btn-quiet px-2.5 py-1.5 text-xs">回到对话</button>}
                   {scope === 'ws' && ws.targets.length > 0 && (
                     <Select
                       size="sm"
@@ -974,33 +929,179 @@ export function Outputs({ ws, reload }: { ws: WsFull; reload: () => void }) {
         </div>
       )}
 
-      {open && (
-        <Modal open onClose={() => setOpen(null)}>
-          <div className="flex items-center justify-between gap-3">
-            <h3 className="text-lg font-bold text-ink-900">{open.skill_name}</h3>
-            <div className="flex items-center gap-2">
-              <span className="text-xs text-ink-400">{shortDate(open.created_at)}</span>
-              <DownloadMenu outputId={open.id} skillId={open.skill_id} name={open.skill_name} text={open.output ?? ''}
-                className="btn-ghost px-3 py-1.5 text-xs" />
+      {open && <OutputPreview output={open} onClose={closePreview} onContinue={onContinue} onDelete={async () => {
+        if (!confirm('删除这份工具结果？对话记录不受影响。')) return
+        await wsApi.deleteOutput(open.id); setOpen(null); setAll(null); reload()
+      }} />}
+    </div>
+  )
+}
+
+function OutputPreview({ output, onClose, onContinue, onDelete }: {
+  output: WsOutput
+  onClose: () => void
+  onContinue?: (output: WsOutput) => void
+  onDelete: () => void
+}) {
+  const { toast } = useApp()
+  const [format, setFormat] = useState<'markdown' | 'word' | 'pdf'>('markdown')
+  const [copying, setCopying] = useState(false)
+  const dialogRef = useRef<HTMLElement>(null)
+  const text = output.output ?? ''
+
+  useEffect(() => {
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const previousOverflow = document.body.style.overflow
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { onClose(); return }
+      if (e.key !== 'Tab') return
+      const focusable = dialogRef.current?.querySelectorAll<HTMLElement>('button:not(:disabled), a[href], input:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])')
+      if (!focusable?.length) { e.preventDefault(); return }
+      const first = focusable[0]
+      const last = focusable[focusable.length - 1]
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus() }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus() }
+    }
+    document.addEventListener('keydown', onKey)
+    document.body.style.overflow = 'hidden'
+    dialogRef.current?.querySelector<HTMLElement>('[data-preview-close]')?.focus()
+    return () => {
+      document.removeEventListener('keydown', onKey)
+      document.body.style.overflow = previousOverflow
+      previousFocus?.focus()
+    }
+  }, [onClose])
+
+  async function copyText() {
+    setCopying(true)
+    try {
+      if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(text)
+      else {
+        const input = document.createElement('textarea')
+        input.value = text; input.style.position = 'fixed'; input.style.opacity = '0'
+        document.body.appendChild(input)
+        try { input.select(); if (!document.execCommand('copy')) throw new Error('copy failed') }
+        finally { input.remove() }
+      }
+      toast('已复制到剪贴板')
+    } catch { toast('复制失败，请检查浏览器剪贴板权限', 'warn') }
+    finally { setCopying(false) }
+  }
+
+  return createPortal(
+    <div className="fixed inset-0 z-100">
+      <button type="button" aria-label="关闭预览" onClick={onClose} className="absolute inset-0 bg-ink-900/35 backdrop-blur-[2px]" />
+      <section ref={dialogRef} role="dialog" aria-modal="true" aria-label={`${output.skill_name}预览`}
+        className="absolute inset-y-0 right-0 flex w-full flex-col border-l border-water-100 bg-[#f5f9fb] shadow-2xl md:max-w-5xl">
+        <header className="shrink-0 border-b border-water-100 bg-white/95 px-4 py-3 backdrop-blur sm:px-6">
+          <div className="flex items-start gap-3">
+            <div className="min-w-0 flex-1">
+              <h3 className="truncate text-base font-bold text-ink-900">{output.skill_name}</h3>
+              <p className="mt-0.5 text-xs text-ink-400">{shortDate(output.created_at)} · 工具结果预览</p>
+            </div>
+            <button data-preview-close onClick={onClose} className="btn-quiet grid h-9 w-9 shrink-0 place-items-center p-0 text-lg" aria-label="关闭预览">×</button>
+          </div>
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+            <div role="tablist" aria-label="预览格式" className="flex rounded-xl bg-water-50 p-1">
+              {([['markdown', 'Markdown'], ['word', 'Word'], ['pdf', 'PDF']] as const).map(([id, label]) => (
+                <button key={id} role="tab" aria-selected={format === id} onClick={() => setFormat(id)}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${format === id ? 'bg-white text-water-800 shadow-sm' : 'text-ink-500 hover:text-water-700'}`}>
+                  {label}
+                </button>
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button onClick={copyText} disabled={copying || !text} className="btn-quiet px-2.5 py-1.5 text-xs">{copying ? '复制中…' : '复制内容'}</button>
+              <DownloadMenu outputId={output.id} skillId={output.skill_id} name={output.skill_name} text={text} className="btn-ghost px-2.5 py-1.5 text-xs" />
+              {onContinue && <button onClick={() => { onClose(); onContinue(output) }} className="btn-water px-3 py-1.5 text-xs">继续修改</button>}
             </div>
           </div>
-          <div className="mt-3 max-h-[60vh] overflow-y-auto pr-1 text-sm">
-            <Markdown text={open.output ?? ''} />
-          </div>
-          <div className="mt-4 flex justify-end gap-2">
-            <button
-              onClick={async () => {
-                if (!confirm('删除这份工具结果？对话记录不受影响。')) return
-                await wsApi.deleteOutput(open.id); setOpen(null); setAll(null); reload()
-              }}
-              className="btn-quiet px-3 text-xs text-accent-coral"
-            >
-              删除
-            </button>
-            <button onClick={() => setOpen(null)} className="btn-ghost">关闭</button>
-          </div>
-        </Modal>
-      )}
+        </header>
+        <div className="min-h-0 flex-1 overflow-y-auto p-3 sm:p-6">
+          {format === 'pdf' ? (
+            <OutputPdfPreview output={output} />
+          ) : format === 'word' ? (
+            <div className="mx-auto min-h-[70vh] max-w-[850px] bg-white px-6 py-10 shadow-sm ring-1 ring-ink-900/5 sm:px-14 sm:py-14">
+              <p className="mb-8 border-b border-water-100 pb-4 text-right text-xs text-ink-400">Word 内容预览 · 分页与字体以下载文件为准</p>
+              <article className="text-[15px] leading-8 text-ink-800"><Markdown text={text} /></article>
+            </div>
+          ) : (
+            <article className="mx-auto max-w-4xl rounded-2xl border border-water-100 bg-white p-5 text-sm leading-7 shadow-sm sm:p-8"><Markdown text={text} /></article>
+          )}
+        </div>
+        <footer className="flex shrink-0 items-center justify-between gap-3 border-t border-water-100 bg-white/90 px-4 py-3 sm:px-6">
+          <button onClick={onDelete} className="text-xs text-ink-400 hover:text-accent-coral">删除结果</button>
+          <button onClick={onClose} className="btn-ghost px-4 py-2 text-xs">关闭预览</button>
+        </footer>
+      </section>
+    </div>, document.body,
+  )
+}
+
+function OutputPdfPreview({ output }: { output: WsOutput }) {
+  const [url, setUrl] = useState<string | null>(null)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    let cancelled = false
+    let objectUrl: string | null = null
+    fetchExport(output.id, 'pdf', 'full').then((result) => {
+      if (cancelled) return
+      if (!result.ok) setError(result.error)
+      else { objectUrl = URL.createObjectURL(result.file.blob); setUrl(objectUrl) }
+    })
+    return () => { cancelled = true; if (objectUrl) URL.revokeObjectURL(objectUrl) }
+  }, [output.id])
+  if (error) return <div className="mx-auto mt-12 max-w-md rounded-2xl border border-accent-coral/20 bg-white p-5 text-center text-sm text-accent-coral">{error}</div>
+  if (!url) return <div className="grid h-full min-h-64 place-items-center text-sm text-ink-400">正在生成 PDF 预览…</div>
+  return <iframe title={`${output.skill_name} PDF 预览`} src={url} className="h-full min-h-[70vh] w-full rounded-xl border border-water-100 bg-white" />
+}
+
+const MATERIAL_SKILLS = new Set(['resume-source', 'essay-source'])
+const isSourceMaterial = (o: WsOutput) => MATERIAL_SKILLS.has(o.skill_id)
+
+/** 求职简历 / 留学文书原文，使用现有 ws_outputs 存储和读取。 */
+export function Materials({ ws, reload }: { ws: WsFull; reload: () => void }) {
+  const { toast } = useApp()
+  const [name, setName] = useState('')
+  const [text, setText] = useState('')
+  const [busy, setBusy] = useState<string | null>(null)
+  const [open, setOpen] = useState<WsOutput | null>(null)
+  const fileRef = useRef<HTMLInputElement>(null)
+  const kind = ws.kind === 'abroad' ? 'abroad' : 'job'
+  const noun = kind === 'abroad' ? '文书' : '简历'
+  const items = ws.outputs.filter(isSourceMaterial).sort((a, b) => b.created_at.localeCompare(a.created_at))
+
+  async function finish(result: Awaited<ReturnType<typeof wsApi.addResume>>) {
+    setBusy(null)
+    if (!result.ok) { toast(result.error, 'warn'); return }
+    setName(''); setText(''); toast(`${noun}已保存到材料库`, 'ok'); reload()
+  }
+  async function pickFile(file?: File) {
+    if (!file) return
+    const error = checkUploadable(file)
+    if (error) { toast(error, 'warn'); return }
+    setBusy('上传中…')
+    const upload = await uploadFile(file).promise
+    if (!upload.ok) { setBusy(null); toast(upload.error, 'warn'); return }
+    setBusy('读取中…'); await finish(await wsApi.addResume({ name: name.trim(), upload_id: upload.file.id, kind }))
+  }
+  async function saveText() {
+    setBusy('保存中…'); await finish(await wsApi.addResume({ name: name.trim(), text, kind }))
+  }
+
+  return (
+    <div className="space-y-4">
+      <section className="glass p-5">
+        <div className="mb-3"><p className="text-sm font-bold text-ink-900">简历与文书</p><p className="mt-1 text-xs leading-relaxed text-ink-400">保存后会跟随账号同步，可在投递或申请详情中选用。这里只存解析出的文字。</p></div>
+        <input value={name} onChange={(e) => setName(e.target.value)} placeholder={`版本名，如：通用${noun}、目标岗位版`} className="field py-2 text-sm" />
+        <textarea value={text} onChange={(e) => setText(e.target.value)} rows={4} placeholder={`粘贴${noun}原文，也可上传 PDF / Word`} className="field mt-2 py-2 text-sm" />
+        <input ref={fileRef} type="file" accept=".pdf,.docx" className="hidden" onChange={(e) => { pickFile(e.target.files?.[0]); e.target.value = '' }} />
+        <div className="mt-2 flex flex-wrap items-center gap-2"><button type="button" disabled={!!busy} onClick={() => fileRef.current?.click()} className="btn-ghost px-3 py-2 text-xs">上传 PDF / Word</button><span aria-live="polite" className="text-xs text-ink-400">{busy}</span><div className="flex-1" /><button type="button" disabled={!!busy || text.trim().length < 50} onClick={saveText} className="btn-water px-4 py-2 text-xs">保存粘贴内容</button></div>
+      </section>
+      <section className="glass p-5"><div className="mb-3 flex items-baseline justify-between gap-2"><p className="text-sm font-bold text-ink-900">已保存的材料</p><span className="text-xs tabular-nums text-ink-400">{items.length} 份</span></div>
+        {items.length === 0 ? <p className="py-7 text-center text-sm text-ink-400">还没有保存的{noun}原文</p> : <div className="space-y-2">{items.map((item) => <div key={item.id} className="flex items-center gap-3 rounded-xl border border-water-100 bg-white/60 p-3"><span aria-hidden className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-water-50">📄</span><button type="button" onClick={async () => { const full = await wsApi.output(item.id); if (full) setOpen(full) }} className="min-w-0 flex-1 text-left"><span className="block truncate text-sm font-semibold text-ink-800">{item.skill_name}</span><span className="mt-0.5 block truncate text-xs text-ink-400">{item.preview.replace(/\s+/g, ' ')}</span></button><span className="shrink-0 text-[11px] tabular-nums text-ink-300">{shortDate(item.created_at)}</span></div>)}</div>}
+      </section>
+      {open && <Modal open onClose={() => setOpen(null)}><div className="flex items-center justify-between gap-3"><h3 className="truncate text-lg font-bold text-ink-900">{open.skill_name}</h3><button type="button" onClick={async () => { if (!confirm(`删除这份${noun}原文？`)) return; await wsApi.deleteOutput(open.id); setOpen(null); reload() }} className="btn-quiet shrink-0 px-3 py-1.5 text-xs text-accent-coral">删除</button></div><div className="mt-3 max-h-[65vh] overflow-y-auto pr-1 whitespace-pre-wrap text-sm leading-relaxed text-ink-700">{open.output}</div></Modal>}
     </div>
   )
 }

@@ -11,6 +11,7 @@ export function SplitHandle({
   min,
   max,
   containerRef,
+  label = '拖动调整工作台和对话的宽度，双击恢复默认',
 }: {
   ratio: number
   onChange: (r: number) => void
@@ -19,6 +20,7 @@ export function SplitHandle({
   max: number
   /** 两栏外面那一层：按它的宽度换算比例 */
   containerRef: React.RefObject<HTMLElement | null>
+  label?: string
 }) {
   const [dragging, setDragging] = useState(false)
   const clamp = (r: number) => Math.min(max, Math.max(min, r))
@@ -54,7 +56,7 @@ export function SplitHandle({
     <div
       role="separator"
       aria-orientation="vertical"
-      aria-label="拖动调整工作台和对话的宽度，双击恢复默认"
+      aria-label={label}
       aria-valuemin={Math.round(min * 100)}
       aria-valuemax={Math.round(max * 100)}
       aria-valuenow={Math.round(ratio * 100)}
@@ -67,7 +69,7 @@ export function SplitHandle({
         else if (e.key === 'ArrowRight') { e.preventDefault(); onChange(clamp(ratio + 0.02)) }
         else if (e.key === 'Enter') { e.preventDefault(); onReset() }
       }}
-      className="group relative hidden w-4 shrink-0 cursor-col-resize touch-none select-none outline-none lg:block"
+      className="group relative hidden w-3 shrink-0 cursor-col-resize touch-none select-none outline-none min-[860px]:block"
     >
       {/* 细线 + 中间的小把手；拖动或聚焦时变深 */}
       <span

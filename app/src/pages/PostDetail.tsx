@@ -324,7 +324,7 @@ export function PostDetail() {
                     <div className="mt-2.5 flex items-center justify-between">
                       <CreditPill credits={t.credits} />
                       <button
-                        onClick={() => nav(`/s/${t.scene}`, { state: { openTool: t.id } })}
+                        onClick={() => nav(`/workspace?scene=${t.scene}`, { state: { openTool: t.id } })}
                         className="rounded-full bg-gradient-to-r from-water-500 to-water-400 px-3.5 py-1.5 text-xs font-semibold text-white transition-all duration-300 hover:shadow-[0_6px_16px_-6px_rgba(0,180,216,.9)]"
                       >
                         直接运行 →

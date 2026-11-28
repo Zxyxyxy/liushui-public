@@ -367,3 +367,93 @@ def match_target(user_id: str, hint: str, kind: str = "job") -> Optional[Dict[st
     if len(hits) > 1 and any(t.get("role") for t in hits):
         hits = [t for t in hits if t.get("role") and t["role"].strip().lower() in hint] or hits
     return hits[0] if len(hits) == 1 else None
+
+
+# ── 双层识别：和回答同时跑 ─────────────────────────────────────────────────
+#
+# 用户一发消息就在后台开始识别，不等回答生成完。分三步，能早停就早停：
+#   0. 守门：这句话有没有在说自己的进度（搭在意图分流那次调用上，见 intent_router；分流不可用时退回 worth_checking）
+#   1. 规则直出：「工作台里已有的名字 + 明确的阶段说法」，毫秒级，不调模型
+#   2. 模型抽取：新公司、多条进度、要推算日期的，交给 extract_messages（只带当前场景，输出短）
+# 结果存进待确认队列（workspace_db.ws_pending_progress），并推给正在进行的这一轮；用户确认后才写进工作台。
+
+# 规则直出能认的阶段说法：（正则, 求职阶段, 留学阶段）。只收说法明确、几乎不会误会的
+_STAGE_RULES = [
+    (re.compile(r"(拿到|收到|发了?|给了?)(我)?.{0,4}(offer|意向书|录用)|offer\s*(到了|下来了|来了)", re.I), "offer", "admitted"),
+    (re.compile(r"(录了|录取了|被录|拿到.{0,4}录取|收到.{0,4}录取)", re.I), None, "admitted"),
+    (re.compile(r"(交了押金|确认入读|决定去读)"), None, "enrolled"),
+    (re.compile(r"(挂了|凉了|被拒|拒了我|收到拒信|没过|没通过|感谢信)"), "closed", "closed"),
+    (re.compile(r"(递了|提交了|交了申请|申请交了|网申交了)"), None, "submitted"),
+    (re.compile(r"(hr\s*面|HR\s*面)(过了|通过)?", re.I), "hr", None),
+    (re.compile(r"(三面|终面)(过了|通过)"), "hr", None),
+    (re.compile(r"二面(过了|通过)"), "interview3", None),
+    (re.compile(r"一面(过了|通过)"), "interview2", None),
+    (re.compile(r"笔试(过了|通过)"), "interview1", None),
+]
+# 出现这些就说明不是自己已经发生的事：别人的、假设的、提问的，规则不碰，交给模型判断
+_NOT_MINE = re.compile(r"室友|同学|朋友|舍友|学长|学姐|别人|如果|假如|万一|要是|会不会|能不能|怎么|吗[？?]?$|吗[，,。]|\?|？")
+
+
+def rule_suggest(user_id: str, text: str, scene: str = "") -> List[Dict[str, Any]]:
+    """规则直出：这句话点了工作台里**已有的**一家公司 / 学校，又用了明确的阶段说法，就直接生成阶段建议。
+    认不准的一律不出（返回空），交给模型；所以这里宁漏勿错。"""
+    text = (text or "").strip()
+    if not text or len(text) > 200 or _NOT_MINE.search(text):
+        return []
+    kinds = [scene] if scene in ("job", "abroad") else ["job", "abroad"]
+    norm = text.lower()
+    hits: List[Tuple[str, Dict[str, Any]]] = []
+    for k in kinds:
+        ws_id = W.find_workspace(user_id, k)
+        ws = W.get_workspace(user_id, ws_id) if ws_id else None
+        for t in (ws or {}).get("targets", []):
+            name = t["org"].strip().lower()
+            if len(name) >= 2 and name in norm:
+                hits.append((k, t))
+    # 一句话里点了两家以上：阶段归谁说不清，交给模型
+    if len(hits) != 1:
+        return []
+    # 只认出一家，但句子里还有「和」「跟」「都」这类并列说法：多半还提到了别的、工作台里写法不同的那家
+    # （「字节和美团都挂了」里工作台记的是「字节跳动」），归谁说不清，交给模型
+    if re.search(r"[和跟与及、]|都|两家|几家", text):
+        return []
+    k, t = hits[0]
+    for pat, job_stage, abroad_stage in _STAGE_RULES:
+        m = pat.search(text)
+        st = (job_stage if k == "job" else abroad_stage) if m else None
+        if not st:
+            continue
+        if t["stage"] == st:
+            return []   # 已经是这个阶段了
+        label = next((s["label"] for s in W.STAGES[k] if s["id"] == st), st)
+        return [{"type": "stage", "ws": k, "target_id": t["id"], "org": t["org"], "stage": st,
+                 "stage_label": label, "quote": m.group(0)}]
+    return []
+
+
+def detect(user_id: str, history: List[Dict[str, Any]], user_text: str, scene: str,
+           likely: Optional[bool], call_json, today: date) -> Tuple[List[Dict[str, Any]], str]:
+    """识别这一句里的进度。likely 是守门结果：True 有进度、False 没有、None 不知道（分流没给）。
+    返回（建议列表, 来源 rule / model / ''）。只读不写。"""
+    if scene in ("exam", "study"):
+        return [], ""   # 考试、提效还没有对应的阶段规则
+    if likely is False:
+        return [], ""
+    if likely is None and not worth_checking(user_text):
+        return [], ""
+    quick = rule_suggest(user_id, user_text, scene)
+    if quick:
+        return quick, "rule"
+    texts = [t for t in _user_texts(history)] + [user_text]
+    sections = _sections(user_id, user_text)
+    if scene in sections and len(sections) > 1:
+        sections = {scene: sections[scene]}   # 只带当前场景：prompt 更短，也不会张冠李戴
+    if not sections:
+        return [], ""
+    try:
+        from grounding import parse
+        raw = call_json(extract_messages(texts, sections, today), 600)
+        return build(parse(raw), texts, sections, today), "model"
+    except Exception as e:
+        print(f"⚠️  进度识别失败：{e}")
+        return [], ""

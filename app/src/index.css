@@ -348,6 +348,19 @@
   }
 }
 
+@layer components {
+  /* 对话正文采用阅读宽度，输入框仍保留整行可用宽度。 */
+  .chat-message-column {
+    width: min(100%, 48rem);
+    margin-inline: auto;
+  }
+
+  /* 对话气泡本身再设一道上限，长消息不会在大屏上铺成整行。 */
+  .chat-message-bubble {
+    max-width: min(100%, 44rem);
+  }
+}
+
 @layer utilities {
   .no-scrollbar::-webkit-scrollbar {
     display: none;

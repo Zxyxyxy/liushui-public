@@ -7,6 +7,7 @@ import { SkillChoice } from './SkillChoice'
 import { SaveToWorkspace } from './SaveToWorkspace'
 import { ProgressConfirm } from './ProgressConfirm'
 import { MAX_ATTACH, type ChatSession } from '../lib/useChatSession'
+import type { ChatArtifact } from '../lib/api'
 
 /**
  * 对话的界面：消息列表 + 输入框。状态全在 useChatSession 里，这里只负责画。
@@ -16,20 +17,34 @@ export function ChatPanel({
   chat,
   emptyState,
   missingState,
+  bodyOverride,
   placeholder = '说说你想完成的事…',
   compact = false,
+  composerActions,
   onProgressApplied,
+  onSend,
+  onBeforeSend,
+  onPreview,
 }: {
   chat: ChatSession
   /** 新会话还没发任何消息时显示什么 */
   emptyState: ReactNode
   /** 会话编号不存在时显示什么 */
   missingState: ReactNode
+  /** 切到工作台等视图时替换消息区，输入框仍常驻、草稿和滚动状态不丢 */
+  bodyOverride?: ReactNode
   placeholder?: string
   /** 场景页右栏比较窄：收紧边距、去掉居中的最大宽度 */
   compact?: boolean
+  /** 场景工具入口紧贴输入框上方；点击后只填入草稿，不会自动发送 */
+  composerActions?: ReactNode
   /** 用户确认了对话里识别出的进度、写进了工作台：场景页借此刷新左栏 */
   onProgressApplied?: () => void
+  /** 输入框发送时改走这里（比如新对话要先认场景再发）；不传就直接发 */
+  onSend?: (text: string) => void
+  /** 常驻输入框发出消息前，将工作区切回对话 */
+  onBeforeSend?: () => void
+  onPreview?: (artifact: ChatArtifact) => void
 }) {
   const { user, ready, openAuth } = useAuth()
   const { skillsMap } = useSkills()
@@ -52,23 +67,34 @@ export function ChatPanel({
     el.style.height = `${Math.min(el.scrollHeight, 200)}px`
   }, [q])
 
+  // 带附件时照常直接发：先认场景只针对纯文字的第一句
+  const submit = () => {
+    if ((!q.trim() && !readyIds.length) || sending || loading || uploading) return
+    onBeforeSend?.()
+    if (onSend && q.trim() && !atts.length) onSend(q)
+    else send()
+  }
+
   function onKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault()
-      send()
+      submit()
     }
   }
 
   // 有表单在填时也不算空：此时该让表单居中显示，而不是下面还挂着空状态和示例问题
   const empty = messages.length === 0 && !sending && !loading && !missing && !form
   const lastIdx = messages.length - 1
+  // 输入框沿用原本的阅读列宽；只有消息正文再单独限宽。
   const width = compact ? '' : 'mx-auto max-w-3xl'
+  // 长消息限制行宽，避免大屏上横向铺满；对话正文和输入框各自保持独立宽度。
+  const messageWidth = 'chat-message-column'
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="relative min-h-0 flex-1">
+    <div className="flex h-full w-full min-h-0 min-w-0 flex-col">
+      <div className={`relative min-h-0 flex-1 ${bodyOverride ? 'hidden' : ''}`}>
         <div ref={scrollRef} onScroll={onScroll} className={`h-full overflow-y-auto ${compact ? 'px-3 py-3' : 'px-4 py-4'}`}>
-          <div className={`${width} space-y-4`}>
+          <div data-chat-message-column className={`${messageWidth} space-y-4`}>
             {ready && !user && (
               <div className="glass mx-auto mt-16 max-w-sm p-6 text-center">
                 <p className="font-bold text-ink-900">登录后开始对话</p>
@@ -87,7 +113,7 @@ export function ChatPanel({
               <div key={i} data-msg-idx={i} className="scroll-mt-3 space-y-3">
                 <ChatBubble
                   message={m}
-                  actions={actions}
+                  actions={{ ...actions, preview: onPreview }}
                   isLast={i === lastIdx}
                   busy={sending}
                   lastInputs={lastInputs}
@@ -109,10 +135,10 @@ export function ChatPanel({
               </div>
             ))}
 
-            {progress && progress.thread === threadId && !sending && (
+            {progress && (progress.thread === (threadId ?? '') || !progress.thread) && (
               <ProgressConfirm
-                key={progress.at}
-                threadId={progress.thread}
+                key={progress.pid}
+                pid={progress.pid}
                 items={progress.items}
                 onDone={(applied) => { setProgress(null); if (applied) onProgressApplied?.() }}
               />
@@ -156,7 +182,7 @@ export function ChatPanel({
           </div>
         </div>
 
-        {showJump && (
+        {showJump && !bodyOverride && (
           <button
             onClick={jumpToBottom}
             className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-water-200 bg-white/95 px-3.5 py-1.5 text-xs font-medium text-water-700 shadow-md transition-colors hover:bg-white"
@@ -166,8 +192,11 @@ export function ChatPanel({
         )}
       </div>
 
+      {bodyOverride && <div className="min-h-0 flex-1 overflow-y-auto bg-white/30 px-4 py-4">{bodyOverride}</div>}
+
       {/* 底部输入框 */}
       <div className={compact ? 'px-3 pb-3 pt-2' : 'px-4 pb-4 pt-2'}>
+        {composerActions && <div className={`${width} mb-1.5 flex flex-wrap gap-1.5 px-1`}>{composerActions}</div>}
         <div
           className={`glass-deep ${width} p-2 transition-all ${dragOver ? 'ring-2 ring-water-400' : ''}`}
           style={{ boxShadow: 'var(--shadow-water-glow)' }}
@@ -221,6 +250,7 @@ export function ChatPanel({
               onKeyDown={onKeyDown}
               rows={1}
               maxLength={20000}
+              data-workspace-composer
               placeholder={empty ? placeholder : '继续说…'}
               className="max-h-[200px] min-h-[44px] flex-1 resize-none bg-transparent px-4 py-2.5 text-[15px] leading-relaxed text-ink-900 outline-none placeholder:text-ink-300"
             />
@@ -231,7 +261,7 @@ export function ChatPanel({
               </button>
             ) : (
               <button
-                onClick={() => send()}
+                onClick={submit}
                 disabled={(!q.trim() && !readyIds.length) || loading || uploading}
                 className={`btn-water mb-1 mr-1 shrink-0 ${compact ? 'px-4 py-2.5' : 'px-6 py-3'}`}
               >

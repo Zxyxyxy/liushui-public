@@ -9,11 +9,20 @@ const TOKEN_KEY = 'liushui.token'
 
 /** 后端返回 401 auth_required 时派发，AuthProvider 监听后弹出登录框 */
 export const AUTH_REQUIRED_EVENT = 'liushui:auth-required'
+export const IDENTITY_CHANGED_EVENT = 'liushui:identity-changed'
+
+export interface AdminIdentity {
+  id: string
+  user_id: string
+  email: string
+  role: 'owner' | 'operator' | 'viewer'
+}
 
 export interface AuthUser {
   id: string
   email: string
   nickname: string
+  admin?: AdminIdentity | null
 }
 
 export interface AuthResult {
@@ -91,7 +100,8 @@ export async function apiMe(): Promise<AuthUser | null> {
     const resp = await fetch(`${API_BASE}/auth/me`, {
       headers: { Authorization: `Bearer ${token}` },
     })
-    if (!resp.ok) return null
+    if (resp.status === 401) return null
+    if (!resp.ok) throw new Error('network')
     const data = await resp.json()
     return data.success ? data.user : null
   } catch {

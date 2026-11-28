@@ -17,6 +17,7 @@ export interface BubbleActions {
   publish: (a: ChatArtifact) => void
   /** 用上一次的输入重新运行同一个工具（只有表单运行的才有） */
   rerun?: (skillId: string) => void
+  preview?: (artifact: ChatArtifact) => void
 }
 
 interface BubbleProps {
@@ -88,7 +89,7 @@ export function ChatBubble({ message, onRegenerate, actions, isLast, busy, lastI
             >
               {copied === 'user:ok' ? '已复制' : copied === 'user:fail' ? '复制失败' : '复制'}
             </button>
-            <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-tr-md bg-gradient-to-br from-water-400 to-water-600 px-4 py-2.5 text-sm leading-relaxed text-white shadow-[0_8px_20px_-10px_rgba(0,119,182,.7)]">
+            <div className="chat-message-bubble max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-tr-md bg-gradient-to-br from-water-400 to-water-600 px-4 py-2.5 text-sm leading-relaxed text-white shadow-[0_8px_20px_-10px_rgba(0,119,182,.7)]">
               {message.content}
             </div>
           </div>
@@ -114,7 +115,7 @@ export function ChatBubble({ message, onRegenerate, actions, isLast, busy, lastI
         <ResearchCard message={message} />
       ) : (
         message.content && (
-          <div className="glass max-w-[90%] px-4 py-3 text-sm leading-relaxed text-ink-700">
+          <div className="chat-message-bubble glass max-w-[90%] px-4 py-3 text-sm leading-relaxed text-ink-700">
             <Markdown text={message.content} />
           </div>
         )
@@ -224,9 +225,16 @@ function ResultCard({
         </p>
       )}
 
-      <div className="mt-3">
-        <Markdown text={art.output} />
-      </div>
+      {actions.preview && art.output.trim() ? (
+        <button type="button" onClick={() => actions.preview?.(art)} aria-label={`预览文件：${art.name}`}
+          className="mt-3 flex w-full items-start gap-3 rounded-xl border border-water-200 bg-white px-3 py-3 text-left hover:bg-water-50 focus-visible:outline-2 focus-visible:outline-water-700">
+          <span aria-hidden="true" className="grid h-10 w-9 shrink-0 place-items-center rounded border border-water-100 bg-water-50 text-lg text-water-700">▤</span>
+          <span className="min-w-0 flex-1"><span className="block text-sm font-semibold text-ink-900">{art.name}</span>
+            <span className="mt-1 block truncate text-xs text-ink-500">{art.output.replace(/[#*`>\n]+/g, ' ').trim().slice(0, 120)}</span>
+            <span className="mt-2 block text-xs font-medium text-water-700">打开文件预览</span>
+          </span>
+        </button>
+      ) : <div className="mt-3"><Markdown text={art.output} /></div>}
       {art.truncated && (
         <p className="mt-3 rounded-xl bg-accent-coral/10 px-3 py-2 text-xs text-accent-coral">
           内容较长，结尾可能被截断，可以让我分段重新生成。
@@ -235,6 +243,11 @@ function ResultCard({
 
       {showActions && (
         <div className="mt-4 flex flex-wrap gap-2 border-t border-water-100 pt-3">
+          {art.next && (
+            <ActionBtn primary onClick={() => actions.openTool(art.next!.skill_id, art.next!.prefill)}>
+              ✍️ {art.next.label}
+            </ActionBtn>
+          )}
           {art.output_id && art.target_org ? (
             <ActionBtn onClick={() => actions.save(art)}>✓ 已归到 {art.target_org} · 改</ActionBtn>
           ) : art.output_id ? (

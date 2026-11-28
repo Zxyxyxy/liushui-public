@@ -8,6 +8,7 @@ import { useApp } from '../store/AppContext'
 import { useSkills } from '../store/SkillsContext'
 import { useAuth } from '../store/AuthContext'
 import { ToolRow } from '../components/ToolCard'
+import { LocalSkillPackage } from '../components/LocalSkillPackage'
 import { PostRow } from '../components/PostCard'
 import { Stars, Tabs, Modal, fmt, stag } from '../components/ui/Ui'
 import { Bubbles, Drop, FlowField, LiquidBar, Ripple } from '../components/water/Water'
@@ -122,6 +123,7 @@ export function ToolDetail() {
       <div className="mx-auto max-w-7xl px-5 pb-4 pt-2">
         <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
           <div className="min-w-0">
+            <LocalSkillPackage key={tool.id} tool={tool} />
             {/* 来源可信度 —— 页面唯一的信任背书区，与下方内容左右对齐 */}
             {tool.sourceInfo && (
               <div
@@ -178,7 +180,7 @@ export function ToolDetail() {
             </div>
 
             {/* 发现区 —— 放在左栏底部，和右侧侧栏一起收口，避免右长左短 */}
-            <div className="mt-4 grid gap-4 sm:grid-cols-2">
+            <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
               {/* 相关帖子 —— 文档 §9.1 反向展示 */}
               {relatedPosts.length > 0 && (
                 <div className="glass p-4">
@@ -226,7 +228,7 @@ export function ToolDetail() {
 
               <Ripple
                 as="button"
-                onClick={() => nav(`/s/${tool.scene}`, { state: { openTool: tool.id } })}
+                onClick={() => nav(`/workspace?scene=${tool.scene}`, { state: { openTool: tool.id } })}
                 className="btn-water mt-4 w-full py-3 text-base"
               >
                 开始使用 →
@@ -250,11 +252,11 @@ export function ToolDetail() {
                   value={tool.externalData.length ? tool.externalData.join('、') : '不访问外部数据'}
                   warn={tool.externalData.length > 0}
                 />
-                <Declare label="保存到工作台" value="可选" />
+                <Declare label="保存到进展" value="可选" />
               </div>
 
               <p className="mt-3 rounded-xl bg-accent-mint/8 px-3 py-2 text-[11px] leading-relaxed text-accent-mint">
-                文件上传、存储、预览和工作台保存均不扣积分。运行失败不扣积分。
+                文件上传、存储、预览和进展记录均不扣积分。运行失败不扣积分。
               </p>
             </div>
 

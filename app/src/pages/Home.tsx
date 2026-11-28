@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { SCENE_MAP } from '../data/scenes'
 import { SCENE_ORDER, matchScene } from '../data/sceneChat'
 import { usePosts } from '../lib/usePosts'
 import { useAuth } from '../store/AuthContext'
+import { needsWorkspaceGuide } from '../lib/workspaceGuide'
 import { PostCard } from '../components/PostCard'
 import { SectionTitle, stag } from '../components/ui/Ui'
 import { Bubbles, FlowField, WaveDivider } from '../components/water/Water'
@@ -82,13 +83,32 @@ const daysFrom = (iso: string) =>
 /* ─────────────── 首屏：一句话进场景 ─────────────── */
 
 function Hero({ data }: { data: HomeData }) {
-  const { user, openAuth } = useAuth()
+  const { user, ready, modalOpen, openAuth } = useAuth()
   const nav = useNavigate()
   const [q, setQ] = useState('')
   // 认不出场景时让用户自己挑；挑完带着这句话进去
   const [choosing, setChoosing] = useState(false)
   // 关键词没认出来，正在问模型
   const [asking, setAsking] = useState(false)
+  const authObserved = useRef(false)
+  const lastUserId = useRef<string | null>(null)
+  const sceneLoginPending = useRef(false)
+  // 只在首页刚完成登录时跳转；已有登录态打开首页仍停留在首页。
+  useEffect(() => {
+    if (!ready) return
+    if (!authObserved.current) {
+      authObserved.current = true
+      lastUserId.current = user?.id ?? null
+      return
+    }
+    const justLoggedIn = !!user && lastUserId.current !== user.id
+    lastUserId.current = user?.id ?? null
+    const preserveSceneEntry = sceneLoginPending.current
+    if (justLoggedIn) sceneLoginPending.current = false
+    if (justLoggedIn && !preserveSceneEntry && !modalOpen && !q && !asking && !choosing && needsWorkspaceGuide(user.id)) {
+      nav('/workspace', { replace: true })
+    }
+  }, [ready, user, modalOpen, q, asking, choosing, nav])
   // 工作台里已经记下的名字：说「微众」「UCL」也能直接认出是哪个场景
   const known = useMemo(() => {
     const out: Partial<Record<WsKind, string[]>> = {}
@@ -99,8 +119,8 @@ function Hero({ data }: { data: HomeData }) {
 
   function go(scene: WsKind) {
     const msg = q.trim()
-    if (!user) { openAuth(); return }
-    nav(`/s/${scene}`, { state: msg ? { initial: msg } : null })
+    if (!user) { sceneLoginPending.current = true; openAuth(); return }
+    nav(`/workspace?scene=${scene}`, { state: msg ? { initial: msg } : null })
   }
 
   async function submit(e: React.FormEvent) {
@@ -131,7 +151,7 @@ function Hero({ data }: { data: HomeData }) {
           className="mx-auto mt-3 max-w-xl text-[15px] leading-relaxed text-ink-500"
           style={{ animation: 'rise .6s cubic-bezier(.22,1,.36,1) .08s both' }}
         >
-          说一句你想办的事，我帮你放进对应的场景：左边记进度，右边接着聊、用工具。
+          说一句你想办的事，我帮你放进对应的场景：在对话里用工具，切到进展看目标、日程和结果。
         </p>
 
         <form
@@ -202,7 +222,7 @@ function SceneCard({ id, index, ws, showData }: { id: WsKind; index: number; ws?
   const examDays = id === 'exam' && next ? daysFrom(next.date) : null
 
   return (
-    <Link to={`/s/${id}`} className="glass lift stagger flex flex-col p-5" style={stag(index)}>
+    <Link to={`/workspace?scene=${id}`} className="glass lift stagger flex flex-col p-5" style={stag(index)}>
       <div className="flex items-start gap-3">
         <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-water-100 to-water-200 text-xl">
           {meta.icon}
@@ -299,7 +319,7 @@ function TodayTodo({ data }: { data: HomeData }) {
             return (
               <Link
                 key={it.type + it.id}
-                to={kind ? `/s/${kind}${it.target_id ? `?target=${encodeURIComponent(it.target_id)}` : ''}` : '/'}
+                to={kind ? `/workspace?scene=${kind}${it.target_id ? `&target=${encodeURIComponent(it.target_id)}` : ''}` : '/workspace'}
                 className="flex items-center gap-2.5 rounded-xl px-2 py-2 transition-colors hover:bg-water-50"
               >
                 <span className={`w-14 shrink-0 text-[11px] tabular-nums ${d < 0 ? 'text-accent-coral' : d <= 1 ? 'font-semibold text-water-700' : 'text-ink-400'}`}>
@@ -328,7 +348,7 @@ function Recent({ data }: { data: HomeData }) {
       return {
         key: 'o' + o.id, at: o.created_at, icon: kind ? SCENE_MAP[kind].icon : '🧩',
         title: o.skill_name, sub: o.hint || '工具结果', kind,
-        to: kind && o.thread_id ? `/s/${kind}?thread=${encodeURIComponent(o.thread_id)}` : kind ? `/s/${kind}` : o.thread_id ? `/chat/${o.thread_id}` : '/',
+        to: o.thread_id ? `/workspace?thread=${encodeURIComponent(o.thread_id)}` : kind ? `/workspace?scene=${kind}` : '/workspace',
       }
     }),
     ...data.threads.filter((t) => !outputThreads.has(t.id)).map((t) => {
@@ -336,7 +356,7 @@ function Recent({ data }: { data: HomeData }) {
       return {
         key: 't' + t.id, at: t.updated_at, icon: kind ? SCENE_MAP[kind].icon : '💬',
         title: t.title || '新对话', sub: '对话', kind,
-        to: kind ? `/s/${kind}?thread=${encodeURIComponent(t.id)}` : `/chat/${t.id}`,
+        to: `/workspace?thread=${encodeURIComponent(t.id)}`,
       }
     }),
   ].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 7)
@@ -381,7 +401,7 @@ function HotPosts() {
         <div className="mx-auto max-w-7xl px-5">
           <SectionTitle
             title="别人是怎么做成的"
-            sub="真实经验、结果前后对比和踩过的坑——每篇都能直接跳到用到的工具"
+            sub="官方示例与用户分享——可以查看结果前后对比，并跳到关联工具"
             action={
               <Link to="/community" className="btn-quiet shrink-0">
                 进入社区 →

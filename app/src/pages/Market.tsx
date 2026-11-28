@@ -399,7 +399,7 @@ export function Market() {
             {/* 收藏浮窗提示 */}
             {favorites.length > 0 && !favOnly && (
               <div className="mt-8">
-                <SectionTitle title="你收藏的工具" sub="收藏后会同步到工作台，运行时可直接调用" />
+                <SectionTitle title="你收藏的工具" sub="收藏后会保存在账号里，运行时可直接调用" />
                 <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
                   {TOOLS.filter((t) => isFavorite(t.id))
                     .slice(0, 3)

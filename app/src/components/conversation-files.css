@@ -1,0 +1,8 @@
+.conversation-chat-pane { display: flex; flex: 1 1 0; }
+.conversation-files-layout.has-file-preview.is-wide > .conversation-chat-pane { flex-grow: 0; flex-shrink: 1; }
+.conversation-file-panel { display: flex; flex: 1 1 0; min-width: 0; min-height: 0; flex-direction: column; border-left: 1px solid #dfe6e9; background: #f8fbfc; }
+.conversation-files-layout.has-file-preview:not(.is-wide) > .conversation-chat-pane { display: none; }
+.conversation-files-layout:not(.is-wide) .conversation-file-panel { border-left: 0; }
+.conversation-file-panel :focus-visible { outline: 2px solid #0077b6; outline-offset: 2px; }
+.conversation-file-panel article { overflow-wrap: anywhere; }
+.conversation-file-panel article pre { max-width: 100%; }

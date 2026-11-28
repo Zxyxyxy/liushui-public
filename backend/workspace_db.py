@@ -165,6 +165,22 @@ def init_tables() -> None:
                 updated_at  TEXT NOT NULL,
                 PRIMARY KEY (target_id, thread_id)
             );
+
+            -- 对话里识别出、还没确认的进度：用户当场没处理（切走了、刷新了）也不丢，回来还能确认。
+            -- 一条记录是一句用户消息识别出的一组建议；status：pending 等确认 / applied 已写入 / dismissed 忽略
+            CREATE TABLE IF NOT EXISTS ws_pending_progress (
+                id          TEXT PRIMARY KEY,
+                user_id     TEXT NOT NULL,
+                thread_id   TEXT,                   -- 新对话识别时还没有编号，落库后补上
+                job_id      TEXT NOT NULL DEFAULT '',  -- 识别出它的那一轮，用来把新对话的编号补回来
+                scene       TEXT NOT NULL DEFAULT '',
+                quote       TEXT NOT NULL DEFAULT '',  -- 那句用户原话，确认时给人看
+                items       TEXT NOT NULL,             -- 建议列表 JSON，格式同 progress.build 的输出
+                source      TEXT NOT NULL DEFAULT '',  -- rule 规则直出 / model 模型抽取
+                status      TEXT NOT NULL DEFAULT 'pending',
+                created_at  TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_pending_user ON ws_pending_progress(user_id, status, created_at);
         """)
         cols = {r[1] for r in c.execute("PRAGMA table_info(ws_targets)")}
         if "resume_output_id" not in cols:
@@ -649,3 +665,53 @@ def _import_run(user_id: str, ws_id: str, r: Dict[str, Any]) -> int:
                   (_id(), user_id, ws_id, None, sid, name, int(r.get("credits") or 0), None,
                    "（从浏览器迁移）", f"旧版本地记录，只保留了摘要：{str(r.get('summary') or '')[:200]}", created))
     return 1
+
+
+# ── 待确认的进度 ─────────────────────────────────────────────────────────────
+
+def add_pending(user_id: str, thread_id: Optional[str], job_id: str, scene: str, quote: str,
+                items: List[Dict[str, Any]], source: str) -> str:
+    pid = _id()
+    with _conn() as c:
+        c.execute("INSERT INTO ws_pending_progress (id, user_id, thread_id, job_id, scene, quote, items, source, created_at) "
+                  "VALUES (?,?,?,?,?,?,?,?,?)",
+                  (pid, user_id, thread_id, job_id, scene, quote[:300], json.dumps(items, ensure_ascii=False), source, _now()))
+    return pid
+
+
+def bind_pending_thread(job_id: str, thread_id: str) -> None:
+    """新对话第一轮识别时还没有对话编号：这一轮落库拿到编号后补上。"""
+    if not job_id or not thread_id:
+        return
+    with _conn() as c:
+        c.execute("UPDATE ws_pending_progress SET thread_id=? WHERE job_id=? AND (thread_id IS NULL OR thread_id='')",
+                  (thread_id, job_id))
+
+
+def list_pending(user_id: str, thread_id: Optional[str] = None, limit: int = 30) -> List[Dict[str, Any]]:
+    """还没确认的进度。传 thread_id 只要这个对话的；不传是全部（每日汇总用）。新的在前。"""
+    sql = "SELECT * FROM ws_pending_progress WHERE user_id=? AND status='pending'"
+    args: List[Any] = [user_id]
+    if thread_id:
+        sql += " AND thread_id=?"
+        args.append(thread_id)
+    with _conn() as c:
+        rows = c.execute(sql + " ORDER BY created_at DESC LIMIT ?", (*args, limit)).fetchall()
+    out = []
+    for r in rows:
+        d = dict(r)
+        try:
+            d["items"] = json.loads(d["items"])
+        except Exception:
+            d["items"] = []
+        out.append(d)
+    return out
+
+
+def close_pending(user_id: str, ids: List[str], status: str) -> int:
+    if status not in ("applied", "dismissed") or not ids:
+        return 0
+    q = ",".join("?" * len(ids))
+    with _conn() as c:
+        return c.execute(f"UPDATE ws_pending_progress SET status=? WHERE user_id=? AND status='pending' AND id IN ({q})",
+                         (status, user_id, *ids)).rowcount

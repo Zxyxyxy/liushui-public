@@ -1,24 +1,60 @@
-# backend —— skill 执行层
+# 流水 · 后端
+
+> 当前入口说明更新于 2026-11-10。最新功能、测试约束和待办见 [项目交接说明](../交接说明.md)。
+
+当前产品后端是 Flask + LangGraph + SQLite，启动入口是 `simple_server.py`，需要安装 `requirements.txt`。后文“纯标准库”仅指早期 JD 匹配离线评测脚本，不适用于整个后端。
+
+## 当前产品的启动方式
+
+首次安装及配置按 [根 README](../README.md) 执行，配置模板是 `backend/.env.example`。安装脚本会创建仓库根目录的 `.venv` 并生成登录签名密钥，已有 `.env` 时保留原文件。单独启动后端可在仓库根目录执行 `bash backend/start.sh`；推荐用 `bash scripts/dev.sh` 同时启动前后端。
+
+```bash
+cd backend
+../.venv/bin/python simple_server.py
+```
+
+后端监听 `http://127.0.0.1:5000`，用户端通过 Vite 的 `/api` 代理访问。
+
+## 当前模块
+
+| 文件 | 职责 |
+|---|---|
+| `simple_server.py` | HTTP 接口、流式响应、进度后台任务与待确认接口 |
+| `graph/agent.py`、`intent_router.py` | 对话流程与 Skill / 搜索 / 直接回答分流 |
+| `skill_retrieval.py`、`skill_executor.py` | 工具目录与执行 |
+| `scene_classify.py` | 首页输入的场景分类 |
+| `db.py`、`auth.py` | 用户、邀请码、积分与会话 |
+| `workspace_db.py`、`workspace_context.py`、`workspace_stats.py` | 场景记录、上下文与统计 |
+| `progress.py` | 进度建议，用户确认后才写入 |
+| `resume_fix.py`、`resume_playbook.py`、`jd_match.py` | 当前工作区中的简历 Skill 调优；提交归属见项目交接说明 |
+| `uploads.py`、`pii.py` | 文件解析与隐私处理 |
+| `docx_export.py`、`pdf_export.py` | 结果导出 |
+
+`README.md` 下方和其他早期集成说明保留为历史资料，其中待办、模型测试结果和接口描述应结合当前代码确认。`api_server.py` 是旧入口；运行当前产品请使用 `simple_server.py`。
+
+## 历史资料：Skill 执行层与 JD 匹配离线评测
+
+以下保留原始技术说明，供理解评测规则和设计取舍。
 
 纯标准库，不装任何包。系统 python 3.9 直接跑。
 
 ## 怎么跑
 
 ```bash
-cd ~/Desktop/liushui/backend
+cd /path/to/liushui/backend
 
 # 1. 不花钱先验一遍（不调模型）
 python3 test_validate.py        # 校验器反向测试，13 个 case，秒级
 python3 run_eval.py --dry       # 分条器 + 校验器不误报
 
 # 2. 填 key
-cp env-示例.txt .env
-vim .env                        # 选 LLM_PROVIDER，填对应的 key
+[ -e .env ] || cp .env.example .env
+vim .env                        # 填供应商 key；网关配置见 ../docs/PUBLIC_RELEASE.md
+set -a
 source .env
+set +a
 
-# 3. 先验连通性（只调一次，几乎不花钱）
-
-# 4. 真跑
+# 3. 真跑
 python3 run_eval.py
 python3 run_eval.py --case 1     # 只跑一条，边调 prompt 边看
 ```

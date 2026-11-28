@@ -180,6 +180,8 @@ def _chat_json(prompt: str) -> Dict:
         ],
         max_tokens=2000,
         temperature=0,
+        extra_body=({"thinking": {"type": "disabled"}, "temperature": 0.6}
+                    if _executor.model.lower().startswith("kimi") else None),
     )
     content = (resp.choices[0].message.content or "").strip()
     content = unmask_pii(content, pii_map)

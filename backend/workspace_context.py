@@ -107,7 +107,7 @@ def build(user_id: str, scene: str = "") -> str:
 #   req   存下的要求原文：求职的 JD；留学的项目要求并进 program 一起带
 #   label 「公司 · 岗位」/「学校 · 项目」
 PREFILL = {
-    "job": {"doc": ("resume", "background"), "req": ("jd",), "label": ("target_role", "position"), "noun": "简历"},
+    "job": {"doc": ("resume", "resume_content", "background"), "req": ("jd",), "label": ("target_role", "position"), "noun": "简历"},
     "abroad": {"doc": ("essay", "text"), "req": (), "label": ("program", "target"), "noun": "文书"},
 }
 SHORT_JD = 80        # 模型自己往 JD 栏写的常常只是「字节 产品岗」，比工作台里存的短得多就换成完整的

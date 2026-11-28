@@ -12,9 +12,8 @@ export function Layout() {
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior })
   }, [pathname])
 
-  // 对话页：占满一屏、不要页脚；会话切换（/chat → /chat/:id）不能重挂载，key 固定
-  // 场景页也按这个处理，左右分栏要自己控制滚动
-  if (pathname === '/chat' || pathname.startsWith('/chat/') || pathname.startsWith('/s/')) {
+  // 工作台和管理区各自控制滚动；切换工作台会话时保留布局挂载。
+  if (pathname === '/workspace' || pathname === '/admin' || pathname.startsWith('/admin/')) {
     return (
       <div className="flex h-dvh flex-col">
         <TopNav />
@@ -62,7 +61,7 @@ function Footer() {
                 { to: '/market', label: '工具市场' },
                 { to: '/market?kind=expert', label: 'AI 专家' },
                 { to: '/market?kind=workflow', label: '工作流' },
-                { to: '/workspace', label: '个人工作台' },
+                { to: '/workspace', label: '个人进展' },
               ]}
             />
             <FooterCol
@@ -87,7 +86,7 @@ function Footer() {
 
           <div className="mt-8 flex flex-col gap-2 border-t border-white/15 pt-5 text-xs text-water-100/60 sm:flex-row sm:items-center sm:justify-between">
             <span>© 2026 流水 · 学生 AI 目标达成平台</span>
-            <span>本页面为产品原型演示，所有数据与运行结果均为模拟，未接入真实 AI 接口</span>
+            <span>Skill 与账户数据来自服务端；创作者功能尚未开放。社区包含官方示例，示例内容会明确标注。</span>
           </div>
         </div>
       </div>

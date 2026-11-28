@@ -9,6 +9,7 @@ import {
 } from 'react'
 import {
   AUTH_REQUIRED_EVENT,
+  IDENTITY_CHANGED_EVENT,
   apiLogin,
   apiMe,
   apiRegister,
@@ -49,9 +50,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let cancelled = false
     ;(async () => {
+      const startingToken = getToken()
       try {
         const u = await apiMe()
-        if (cancelled) return
+        if (cancelled || getToken() !== startingToken) return
         if (u) setUser(u)
         else setToken(null)
       } catch {
@@ -62,6 +64,31 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     })()
     return () => {
       cancelled = true
+    }
+  }, [])
+
+  // Grants may be revoked while this page is open. Refresh on focus and permission errors.
+  useEffect(() => {
+    let alive = true
+    const refresh = async () => {
+      const token = getToken()
+      if (!token) { setUser(null); return }
+      try {
+        const next = await apiMe()
+        if (alive && getToken() === token) {
+          setUser(next)
+          if (!next) setToken(null)
+        }
+      } catch { /* Retain session on network failures. */ }
+    }
+    window.addEventListener('focus', refresh)
+    window.addEventListener(IDENTITY_CHANGED_EVENT, refresh)
+    window.addEventListener('storage', refresh)
+    return () => {
+      alive = false
+      window.removeEventListener('focus', refresh)
+      window.removeEventListener(IDENTITY_CHANGED_EVENT, refresh)
+      window.removeEventListener('storage', refresh)
     }
   }, [])
 

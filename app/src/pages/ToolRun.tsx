@@ -7,5 +7,5 @@ import { Navigate, useParams } from 'react-router-dom'
  */
 export function ToolRun() {
   const { id } = useParams()
-  return <Navigate to="/chat" state={{ openTool: id }} replace />
+  return <Navigate to="/workspace" state={{ openTool: id }} replace />
 }
