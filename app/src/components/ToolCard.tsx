@@ -1,5 +1,6 @@
+import { useSceneCatalog } from '../store/SceneCatalogContext'
 import { Link } from 'react-router-dom'
-import type { Tool } from '../data/types'
+import type { SceneId, Tool } from '../data/types'
 import { CREATOR_MAP } from '../data/creators'
 import { SCENE_MAP } from '../data/scenes'
 import { useApp } from '../store/AppContext'
@@ -11,6 +12,8 @@ export function ToolCard({
   index = 0,
   variants = [],
   showScene = true,
+  activeScene,
+  entrySource,
 }: {
   tool: Tool
   index?: number
@@ -18,10 +21,12 @@ export function ToolCard({
   variants?: Tool[]
   /** 按场景分区展示时，区块标题已经写了场景，卡片上就不再重复 */
   showScene?: boolean
+  activeScene?: SceneId
+  entrySource?: 'market_search' | 'market_browse'
 }) {
   const { isFavorite, toggleFavorite } = useApp()
   const creator = CREATOR_MAP[tool.creatorId]
-  const scene = SCENE_MAP[tool.scene]
+  const scene = SCENE_MAP[activeScene || tool.scene]
   const fav = isFavorite(tool.id)
 
   return (
@@ -29,7 +34,7 @@ export function ToolCard({
       className="glass lift stagger group flex h-full flex-col p-4"
       style={stag(index)}
     >
-      <Link to={`/tool/${tool.id}`} className="flex flex-1 flex-col">
+      <Link to={`/tool/${tool.id}?scene=${scene.id}${entrySource ? `&entry=${entrySource}` : ''}`} className="flex flex-1 flex-col">
         <div className="flex items-start gap-3">
           {/* 图标：悬停时像浸在水里轻微浮动 */}
           <div
@@ -102,7 +107,7 @@ export function ToolCard({
           {variants.map((v) => (
             <Link
               key={v.id}
-              to={`/tool/${v.id}`}
+              to={`/tool/${v.id}?scene=${scene.id}`}
               title={v.promise}
               className="rounded-md bg-white/90 px-1.5 py-0.5 font-medium text-water-700 ring-1 ring-water-200/80 ring-inset transition-colors hover:bg-water-100 hover:text-water-800"
             >
@@ -134,6 +139,7 @@ export function ToolCard({
 
 /** 横向紧凑条目 —— 工作台、详情页侧栏用 */
 export function ToolRow({ tool }: { tool: Tool }) {
+  useSceneCatalog()
   return (
     <Link
       to={`/tool/${tool.id}`}

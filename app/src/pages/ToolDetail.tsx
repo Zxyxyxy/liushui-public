@@ -1,9 +1,10 @@
-import { useState, useEffect, useCallback } from 'react'
-import { Link, Navigate, useNavigate, useParams } from 'react-router-dom'
+import { useSceneCatalog } from '../store/SceneCatalogContext'
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { CREATOR_MAP, BADGE_STYLE } from '../data/creators'
 import { KIND_LABEL, SCENE_MAP } from '../data/scenes'
 import { usePosts } from '../lib/usePosts'
-import type { Tool } from '../data/types'
+import type { SceneId, Tool } from '../data/types'
 import { useApp } from '../store/AppContext'
 import { useSkills } from '../store/SkillsContext'
 import { useAuth } from '../store/AuthContext'
@@ -13,25 +14,48 @@ import { PostRow } from '../components/PostCard'
 import { Stars, Tabs, Modal, fmt, stag } from '../components/ui/Ui'
 import { Bubbles, Drop, FlowField, LiquidBar, Ripple } from '../components/water/Water'
 import { relatedTools } from '../lib/relatedTools'
-import { fetchReviews, postReview, type BackendReview, type ReviewStats } from '../lib/api'
+import { fetchReviews, postReview, trackSkillEntryEvent, type BackendReview, type ReviewStats } from '../lib/api'
 
 export function ToolDetail() {
+  useSceneCatalog()
   const { id } = useParams()
+  const [params] = useSearchParams()
   const nav = useNavigate()
   const { isFavorite, toggleFavorite, credits } = useApp()
   const { skillsMap, skills, loading } = useSkills()
   const [tab, setTab] = useState<'about' | 'sample' | 'reviews'>('about')
+  const entrySourceParam = params.get('entry')
+  const entrySource: 'market_search' | 'market_browse' | 'detail_direct' = entrySourceParam === 'market_search' || entrySourceParam === 'market_browse' ? entrySourceParam : 'detail_direct'
+  // The detail route can reuse this component while switching between Skills.
+  // Keep one attribution token per displayed Skill/source pair so a previous
+  // detail page cannot absorb the next Skill's open or run events.
+  const entryKey = `${id || ''}:${entrySource}:${params.get('scene') || ''}`
+  const entryAttribution = useMemo(() => ({
+    id: globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+    key: entryKey,
+  }), [entryKey])
+  const entryOpenRef = useRef<{ key: string; promise: Promise<void> | null }>({ key: '', promise: null })
 
   const tool = id ? skillsMap[id] : undefined
   // 放在下面的提前返回之前：React 的 hook 每次渲染都要按同样顺序调用
   const relatedPosts = usePosts({ tool: id ?? '', limit: 3 }).posts ?? []
+  useEffect(() => {
+    if (loading || !tool || entryOpenRef.current.key === entryKey) return
+    entryOpenRef.current = {
+      key: entryKey,
+      promise: trackSkillEntryEvent(entryAttribution.id, tool.id, params.get('scene') || tool.scene, entrySource, 'entry_open'),
+    }
+  }, [loading, tool?.id, entryAttribution.id, entryKey, entrySource])
   // skills 是异步加载的。首帧 skillsMap 必然是空的，这时候不能判定「工具不存在」
   // 就跳走——那会让所有直接打开 /tool/:id 的链接（分享、刷新、收藏）都被踢回市场。
   if (loading) return <ToolDetailSkeleton />
   if (!tool) return <Navigate to="/market" replace />
 
   const creator = CREATOR_MAP[tool.creatorId]
-  const scene = SCENE_MAP[tool.scene]
+  const requestedScene = params.get('scene') as SceneId
+  const linked = tool.scenes || [tool.scene]
+  const selectedScene = linked.includes(requestedScene) ? requestedScene : linked.find(s => SCENE_MAP[s].enabled !== false) || tool.scene
+  const scene = SCENE_MAP[selectedScene]
   const fav = isFavorite(tool.id)
   const related = relatedTools(tool, skills)
   const enough = credits >= tool.credits
@@ -228,10 +252,14 @@ export function ToolDetail() {
 
               <Ripple
                 as="button"
-                onClick={() => nav(`/workspace?scene=${tool.scene}`, { state: { openTool: tool.id } })}
-                className="btn-water mt-4 w-full py-3 text-base"
+                disabled={scene.enabled === false}
+                onClick={async () => {
+                  await entryOpenRef.current.promise
+                  nav(`/workspace?scene=${scene.id}`, { state: { openTool: tool.id, entryAttribution: { id: entryAttribution.id, source: entrySource, skillId: tool.id, scene: scene.id } } })
+                }}
+                className="btn-water mt-4 w-full py-3 text-base disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                开始使用 →
+                {scene.enabled === false ? '该场景已暂停使用' : '开始使用 →'}
               </Ripple>
 
               <div className="mt-2 flex gap-2">

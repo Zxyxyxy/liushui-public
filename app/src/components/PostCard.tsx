@@ -1,3 +1,4 @@
+import { useSceneCatalog } from '../store/SceneCatalogContext'
 import { Link } from 'react-router-dom'
 import type { Post } from '../data/types'
 import { SCENE_MAP } from '../data/scenes'
@@ -5,6 +6,7 @@ import { useSkills } from '../store/SkillsContext'
 import { fmt, stag } from './ui/Ui'
 
 export function PostCard({ post, index = 0 }: { post: Post; index?: number }) {
+  useSceneCatalog()
   const { skillsMap: TOOL_MAP } = useSkills()
   const scene = SCENE_MAP[post.scene]
   const tools = post.relatedToolIds.map((id) => TOOL_MAP[id]).filter(Boolean)

@@ -3,6 +3,7 @@ import { lazy, Suspense } from 'react'
 import { AppProvider } from './store/AppContext'
 import { AuthProvider } from './store/AuthContext'
 import { SkillsProvider } from './store/SkillsContext'
+import { SceneCatalogProvider } from './store/SceneCatalogContext'
 import { AuthModal } from './components/AuthModal'
 import { Layout } from './components/layout/Layout'
 import { Home } from './pages/Home'
@@ -23,6 +24,7 @@ export default function App() {
     <AuthProvider>
       <AppProvider>
       <SkillsProvider>
+      <SceneCatalogProvider>
         <BrowserRouter>
           <AuthModal />
           <Routes>
@@ -48,6 +50,7 @@ export default function App() {
             </Route>
           </Routes>
         </BrowserRouter>
+      </SceneCatalogProvider>
       </SkillsProvider>
       </AppProvider>
     </AuthProvider>

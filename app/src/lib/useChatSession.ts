@@ -16,6 +16,8 @@ import {
   fetchLiveTurn,
   followTurn,
   cancelTurn,
+  trackRecommendationEvent,
+  trackSkillEntryEvent,
   type ChatArtifact,
   type LiveTurn,
   type ProgressItem,
@@ -76,7 +78,7 @@ export function useChatSession({ threadId, onThreadCreated, onThreadsChanged, pe
   const [failure, setFailure] = useState<Failure | null>(null)
   const [toolProgress, setToolProgress] = useState<string | null>(null)
   // 会话里正在填的工具表单；没有就是 null
-  const [form, setForm] = useState<{ skillId: string; prefill?: Record<string, string> } | null>(null)
+  const [form, setForm] = useState<{ skillId: string; prefill?: Record<string, string>; recommendationId?: string } | null>(null)
   // 最近一次表单里手写的输入：给「重新运行」「猜你想做」预填用
   const [lastInputs, setLastInputs] = useState<Record<string, string> | undefined>(undefined)
   const [saveArt, setSaveArt] = useState<ChatArtifact | null>(null)
@@ -123,6 +125,8 @@ export function useChatSession({ threadId, onThreadCreated, onThreadsChanged, pe
   // 有「带着要打开的工具进来」的请求还没处理：渲染期间同步过来，载入会话的 effect 要读最新值
   const pendingToolRef = useRef(false)
   pendingToolRef.current = pendingTool
+  const recommendationContextRef = useRef<{ id: string; skillId: string } | null>(null)
+  const entryAttributionRef = useRef<{ id: string; skillId: string; scene: string; source: 'market_search' | 'market_browse' | 'detail_direct' | 'chat_direct' | 'workspace_direct' } | null>(null)
 
   // 会话变化：载入历史
   useEffect(() => {
@@ -178,7 +182,10 @@ export function useChatSession({ threadId, onThreadCreated, onThreadsChanged, pe
         setMessages(h)
         // 上一轮停在「等用户确认表单」：刷新后把表单恢复出来
         const f = h[h.length - 1]?.form
-        if (f && !live) setForm({ skillId: f.skillId, prefill: f.prefill })
+        if (f && !live) {
+          setForm({ skillId: f.skillId, prefill: f.prefill, recommendationId: f.recommendationId })
+          recommendationContextRef.current = f.recommendationId ? { id: f.recommendationId, skillId: f.skillId } : null
+        }
         if (live) resume(live)
         // 这段对话里还有没确认的进度：带出来
         else progressApi.pending(threadId).then((rows) => {
@@ -374,8 +381,12 @@ export function useChatSession({ threadId, onThreadCreated, onThreadsChanged, pe
             steps: l.steps?.map((x) => (x.state === 'running' ? { ...x, state: 'done' as const } : x)),
             artifacts: ev.artifacts?.length ? ev.artifacts : l.artifacts,
             recommended: ev.recommended?.length ? ev.recommended : undefined,
+            recommendationId: ev.recommendation_id || undefined,
             sources: ev.sources?.length ? ev.sources : undefined,
           }))
+          if (ev.recommendation_id && ev.intent_route === 'skill' && ev.intent_skill_id) {
+            recommendationContextRef.current = { id: ev.recommendation_id, skillId: ev.intent_skill_id }
+          }
           jumpToAnswerRef.current = true
           if (!threadId && ev.thread_id) {
             ownThread.current = ev.thread_id
@@ -449,6 +460,7 @@ export function useChatSession({ threadId, onThreadCreated, onThreadsChanged, pe
   async function openDigest() {
     if (sending || loading) return
     if (!user) { openAuth(); return }
+    recommendationContextRef.current = null
     setFailure(null)
     setForm(null)
     setMessages((m) => [...m, { role: 'user', content: '看看今天的 AI 日报' }])
@@ -476,6 +488,7 @@ export function useChatSession({ threadId, onThreadCreated, onThreadsChanged, pe
     const sentAtts = retryAtts ?? atts.filter((a) => a.id)
     if ((!msg && sentAtts.length === 0) || sending || loading || uploading) return
     if (!user) { setQ(msg); openAuth(); return }
+    recommendationContextRef.current = null
 
     // 上一次发送失败遗留的那条用户消息没有落库，新一轮发出前先丢掉（重试也走这里）
     const dropFailed = failure !== null
@@ -513,6 +526,7 @@ export function useChatSession({ threadId, onThreadCreated, onThreadsChanged, pe
   // 重新生成：regenerate 标志让服务端用最后一条用户消息重跑；失败或停止时原样恢复旧回复
   async function regenerate() {
     if (sending || loading || !threadId) return
+    recommendationContextRef.current = null
     const lastUser = messages.map((m) => m.role).lastIndexOf('user')
     if (lastUser < 0) return
     const prev = messages
@@ -548,21 +562,40 @@ export function useChatSession({ threadId, onThreadCreated, onThreadsChanged, pe
    * 用户已经点名要用这个工具（详情页、工作台、「猜你想做」、「重新运行」、对比卡片里的「用这个」），
    * 一律直接开它的表单，不再弹对比让用户重选。对比只出现在「模型推荐工具」的那一刻。
    */
-  async function openTool(skillId: string, prefill?: Record<string, string>) {
+  async function openTool(skillId: string, prefill?: Record<string, string>, recommendationId?: string,
+    attribution?: { id: string; skillId: string; scene: string; source: 'market_search' | 'market_browse' | 'detail_direct' | 'workspace_direct' }) {
     if (!user) { openAuth(); return }
     if (sending) return
     if (!skillsMap[skillId]) return
+    recommendationContextRef.current = recommendationId ? { id: recommendationId, skillId } : null
+    if (attribution?.skillId === skillId) entryAttributionRef.current = attribution
+    else if (!recommendationId) {
+      const context = { id: globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        skillId, scene: scene || skillsMap[skillId].scene, source: 'chat_direct' as const }
+      entryAttributionRef.current = context
+      void trackSkillEntryEvent(context.id, context.skillId, context.scene, context.source, 'entry_open', threadId)
+    } else entryAttributionRef.current = null
     // 求职类工具：用户最近一句话对上工作台里的某条投递，就把它的简历、JD 带进表单（服务端判断，别的工具返回空）
     const hint = [...messages].reverse().find((m) => m.role === 'user' && !m.run)?.content ?? ''
     const ws = await wsApi.prefill(skillId, hint, prefill ?? {})
     const added = ws?.prefill ?? {}
     setForm({ skillId, prefill: Object.keys(added).length ? { ...(prefill ?? {}), ...added } : prefill })
+    if (entryAttributionRef.current?.skillId === skillId) {
+      const entry = entryAttributionRef.current
+      void trackSkillEntryEvent(entry.id, skillId, entry.scene, entry.source, 'chat_loaded', threadId)
+    }
+    if (recommendationId) void trackRecommendationEvent(recommendationId, skillId, 'form_open')
     if (ws?.from) toast(`已从进展中带入${ws.from}，检查后再运行`, 'info')
     stickRef.current = true
   }
 
   /** 从对比卡片里选中一个备选：直接用对比时带的预填开表单 */
-  function pickChoice(skillId: string, prefill?: Record<string, string>) {
+  function pickChoice(skillId: string, prefill?: Record<string, string>, recommendationId?: string) {
+    recommendationContextRef.current = recommendationId ? { id: recommendationId, skillId } : null
+    // A recommendation card is a separate attribution path from a previous
+    // market/detail entry in the same chat.
+    entryAttributionRef.current = null
+    if (recommendationId) void trackRecommendationEvent(recommendationId, skillId, 'form_open')
     setForm({ skillId, prefill })
     stickRef.current = true
   }
@@ -586,10 +619,13 @@ export function useChatSession({ threadId, onThreadCreated, onThreadsChanged, pe
       })
       .filter(Boolean)
       .join('\n')
+    const recommendation = recommendationContextRef.current?.skillId === skillId
+      ? recommendationContextRef.current : null
+    const entryAttribution = entryAttributionRef.current?.skillId === skillId ? entryAttributionRef.current : null
     setMessages((m) => [...m, { role: 'user', content: `使用「${tool.name}」\n${shown}`, run: skillId }])
 
     await runStream(
-      (signal) => sendChatStream('', threadId, { signal, runSkill: { skillId, fields }, scene }),
+      (signal) => sendChatStream('', threadId, { signal, runSkill: { skillId, fields, version: tool.version, credits: tool.credits, recommendationId: recommendation?.id, attributionId: entryAttribution?.id }, scene }),
       {
         pendingTitle: `使用「${tool.name}」`,
         onError: (message) => {

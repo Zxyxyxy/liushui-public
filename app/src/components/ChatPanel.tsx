@@ -129,7 +129,7 @@ export function ChatPanel({
                   <SkillChoice
                     skillIds={m.choice.skill_ids}
                     disabled={sending || i !== lastIdx}
-                    onPick={(t) => pickChoice(t.id, m.choice!.prefill)}
+                    onPick={(t) => pickChoice(t.id, m.choice!.prefill, m.recommendationId)}
                   />
                 )}
               </div>

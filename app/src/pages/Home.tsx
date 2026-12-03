@@ -1,3 +1,4 @@
+import { useSceneCatalog } from '../store/SceneCatalogContext'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { SCENE_MAP } from '../data/scenes'
@@ -19,6 +20,7 @@ import {
  * 具体的事都在场景页（/s/:scene）里做。
  */
 export function Home() {
+  useSceneCatalog()
   const { user } = useAuth()
   const data = useHomeData(user?.id)
   return (
@@ -179,7 +181,7 @@ function Hero({ data }: { data: HomeData }) {
           ) : choosing ? (
             <div className="flex flex-wrap items-center justify-center gap-2">
               <span className="text-ink-500">这件事放进哪个场景？</span>
-              {SCENE_ORDER.map((id) => (
+              {SCENE_ORDER.filter(id => SCENE_MAP[id].enabled !== false).map((id) => (
                 <button key={id} onClick={() => go(id)} className="chip">
                   <span aria-hidden>{SCENE_MAP[id].icon}</span>{SCENE_MAP[id].name}
                 </button>
@@ -202,7 +204,7 @@ function SceneCards({ data }: { data: HomeData }) {
     <section className="mx-auto max-w-6xl px-5 pt-10">
       <SectionTitle title="四个场景" sub="每个场景里是自己的进度和对话，换场景不会把上一件事弄丢" />
       <div className="grid gap-4 sm:grid-cols-2">
-        {SCENE_ORDER.map((id, i) => (
+        {SCENE_ORDER.filter(id => SCENE_MAP[id].enabled !== false).map((id, i) => (
           <SceneCard key={id} id={id} index={i} ws={data.ws[id]} showData={!!user && data.loaded} />
         ))}
       </div>

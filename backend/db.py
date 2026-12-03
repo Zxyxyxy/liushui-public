@@ -139,6 +139,13 @@ def init_db() -> None:
             conn.execute("ALTER TABLE chat_threads ADD COLUMN scene TEXT NOT NULL DEFAULT ''")
             _backfill_thread_scene(conn)
         conn.execute("CREATE INDEX IF NOT EXISTS idx_threads_scene ON chat_threads(user_id, scene, updated_at DESC)")
+        run_cols = {r['name'] for r in conn.execute('PRAGMA table_info(runs)')}
+        for field in ('thread_id', 'turn_id', 'output_id', 'scene'):
+            if field not in run_cols:
+                conn.execute(f"ALTER TABLE runs ADD COLUMN {field} TEXT NOT NULL DEFAULT ''")
+        if 'skill_version' not in run_cols:
+            conn.execute('ALTER TABLE runs ADD COLUMN skill_version INTEGER')
+        conn.execute('CREATE INDEX IF NOT EXISTS idx_runs_turn ON runs(turn_id)')
 
     from commerce import init_tables
     init_tables()
@@ -166,15 +173,16 @@ def _backfill_thread_scene(conn) -> None:
 # ── Runs ─────────────────────────────────────────────────────────────────────
 
 def add_run(skill_id: str, user_id: str, credits: int,
-            status: str = "success", summary: str = "") -> str:
+            status: str = "success", summary: str = "", thread_id: str = "",
+            turn_id: str = "", output_id: str = "", scene: str = "", skill_version: Optional[int] = None) -> str:
     """落一条运行记录，返回生成的 id。"""
     run_id = str(uuid.uuid4())
     now = datetime.now(timezone.utc).isoformat()
     with _conn() as conn:
         conn.execute(
-            "INSERT INTO runs(id, skill_id, user_id, credits, status, summary, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (run_id, skill_id, user_id, credits, status, summary, now),
+            "INSERT INTO runs(id, skill_id, user_id, credits, status, summary, created_at, thread_id, turn_id, output_id, scene, skill_version) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (run_id, skill_id, user_id, credits, status, summary, now, thread_id, turn_id, output_id, scene, skill_version),
         )
     return run_id
 
@@ -470,6 +478,9 @@ def delete_thread(thread_id: str, user_id: str) -> bool:
         ).fetchone()
         if not owned:
             return False
+        import conversation_records
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE name='conversation_turns'").fetchone():
+            conversation_records.purge_thread(conn, thread_id)
         conn.execute("DELETE FROM chat_messages WHERE thread_id=?", (thread_id,))
         conn.execute("DELETE FROM chat_threads WHERE id=?", (thread_id,))
         return True

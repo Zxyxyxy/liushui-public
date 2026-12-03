@@ -1,3 +1,4 @@
+import { SCENE_MAP } from './scenes'
 import type { WsKind } from '../lib/api'
 
 /**
@@ -89,6 +90,7 @@ export function matchScene(text: string, known: Partial<Record<WsKind, string[]>
   const q = text.toLowerCase().replace(/\s+/g, '')
   let best: { id: WsKind; hits: number } | null = null
   for (const id of SCENE_ORDER) {
+    if (SCENE_MAP[id].enabled === false) continue
     const words = [...SCENE_KEYWORDS[id], ...(EXTRA[id] ?? [])]
     let hits = words.filter((k) => q.includes(k)).length
     // 工作台里记过的名字最可靠：说的就是那一条

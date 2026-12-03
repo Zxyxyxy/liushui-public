@@ -1,3 +1,4 @@
+import { useSceneCatalog } from '../store/SceneCatalogContext'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { SCENES } from '../data/scenes'
@@ -24,6 +25,7 @@ const MAX_TOOLS = 3
  * 写到一半离开会把草稿留在浏览器里，回来接着写；发出去之后清掉。
  */
 export function PostNew() {
+  useSceneCatalog()
   const { state } = useLocation() as { state?: PostDraft | null }
   const nav = useNavigate()
   const { toast, refreshCredits } = useApp()

@@ -79,6 +79,11 @@ class UserAdminIntegrationTests(unittest.TestCase):
         outputs = self.client.get('/api/ws-outputs', headers=self.headers).get_json()['outputs']
         self.assertEqual(sorted(o['credits'] for o in outputs), [0, 37])
         self.assertTrue(all(o['thread_id'] == done['thread_id'] for o in outputs))
+        transcript = self.client.get('/api/admin/conversations/' + done['thread_id'], headers=self.admin).get_json()
+        self.assertEqual(len(transcript['turns']), 2)
+        self.assertTrue(all(t['status'] == 'success' and t['coverage'] == 'complete' for t in transcript['turns']))
+        self.assertEqual(sorted(r['credits'] for t in transcript['turns'] for r in t['runs']), [0, 37])
+        self.assertEqual({r['output_id'] for t in transcript['turns'] for r in t['runs']}, {o['id'] for o in outputs})
         self.assertEqual(self.client.get('/api/ws-outputs/' + diagnosis['output_id'],
                                         headers=self.admin).status_code, 404)
 

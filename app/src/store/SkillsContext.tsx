@@ -37,6 +37,9 @@ export function SkillsProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     load()
+    const focus = () => { void load() }
+    window.addEventListener('focus', focus)
+    return () => window.removeEventListener('focus', focus)
   }, [])
 
   return (

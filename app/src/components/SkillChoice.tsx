@@ -1,6 +1,8 @@
 import { useState } from 'react'
+import { useEffect, useRef } from 'react'
 import { useSkills } from '../store/SkillsContext'
 import type { Tool } from '../data/types'
+import { trackRecommendationEvent } from '../lib/api'
 
 /**
  * 同类备选选择：同一件事有几款侧重不同的工具，把各自的侧重、适合谁、输出什么摆出来，
@@ -9,10 +11,12 @@ import type { Tool } from '../data/types'
  */
 export function SkillChoice({
   skillIds,
+  recommendationId,
   disabled,
   onPick,
 }: {
   skillIds: string[]
+  recommendationId?: string
   disabled?: boolean
   onPick: (tool: Tool) => void
 }) {
@@ -25,7 +29,8 @@ export function SkillChoice({
       <p className="mb-2 text-xs text-ink-500">{tools.length > 1 ? `为你挑了 ${tools.length} 款相关工具，对比后选一款继续：` : '这个工具可以帮你：'}</p>
       <div className={`grid gap-2.5 ${tools.length > 1 ? '@2xl:grid-cols-2' : ''}`}>
         {tools.map((t, i) => (
-          <ChoiceCard key={t.id} tool={t} top={i === 0 && tools.length > 1} disabled={disabled} onPick={onPick} />
+          <ChoiceCard key={t.id} tool={t} top={i === 0 && tools.length > 1} disabled={disabled}
+            recommendationId={recommendationId} onPick={onPick} />
         ))}
       </div>
     </div>
@@ -36,13 +41,33 @@ export function SkillChoice({
  * 一款备选：默认只露名字、侧重、一句话和推荐理由，按钮就在名字旁边；
  * 侧重 / 适合 / 输出这些对比细节收在「看详细对比」里，窄栏里不会一屏只放得下一张卡。
  */
-function ChoiceCard({ tool: t, top, disabled, onPick }: {
-  tool: Tool; top: boolean; disabled?: boolean; onPick: (tool: Tool) => void
+function ChoiceCard({ tool: t, top, disabled, recommendationId, onPick }: {
+  tool: Tool; top: boolean; disabled?: boolean; recommendationId?: string; onPick: (tool: Tool) => void
 }) {
   const [open, setOpen] = useState(false)
   const dims = dimsOf(t)
+  const cardRef = useRef<HTMLDivElement>(null)
+  const exposureSent = useRef(false)
+  useEffect(() => {
+    const node = cardRef.current
+    if (!node || !recommendationId || exposureSent.current) return
+    const expose = () => {
+      if (exposureSent.current) return
+      exposureSent.current = true
+      void trackRecommendationEvent(recommendationId, t.id, 'exposure')
+    }
+    if (!('IntersectionObserver' in window)) { expose(); return }
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting && entry.intersectionRatio >= 0.5)) {
+        expose()
+        observer.disconnect()
+      }
+    }, { threshold: [0.5] })
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [recommendationId, t.id])
   return (
-    <div className={`glass-deep flex flex-col p-3.5 ${top ? 'ring-1 ring-water-300' : ''}`}>
+    <div ref={cardRef} className={`glass-deep flex flex-col p-3.5 ${top ? 'ring-1 ring-water-300' : ''}`}>
       <div className="flex items-start gap-2.5">
         <span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-water-100 text-base">{t.icon}</span>
         <div className="min-w-0 flex-1">
@@ -58,7 +83,7 @@ function ChoiceCard({ tool: t, top, disabled, onPick }: {
           <p className="mt-1 text-xs leading-relaxed text-ink-500">{t.promise}</p>
         </div>
         <div className="flex shrink-0 flex-col items-end gap-1">
-          <button onClick={() => onPick(t)} disabled={disabled} className={top ? 'btn-water px-3.5 py-1.5 text-xs' : 'btn-ghost px-3.5 py-1.5 text-xs'}>
+          <button onClick={() => { if (recommendationId) void trackRecommendationEvent(recommendationId, t.id, 'click'); onPick(t) }} disabled={disabled} className={top ? 'btn-water px-3.5 py-1.5 text-xs' : 'btn-ghost px-3.5 py-1.5 text-xs'}>
             用这个
           </button>
           <span className="text-[11px] text-ink-400 tabular-nums">{t.credits} 积分</span>

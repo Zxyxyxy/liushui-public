@@ -82,10 +82,11 @@ def _gc() -> None:
 
 def start(user_id: str, thread_id: Optional[str], produce: Callable[[], Iterator[str]],
           display: str = "", kind: str = "message", attachments: Optional[list] = None,
-          scene: str = "") -> Job:
+          scene: str = "", recorded_thread_id: Optional[str] = None) -> Job:
     """在后台线程里把 produce() 跑完。第一个事件告诉前端任务编号，用于离开后重新接上。"""
     _gc()
     job = Job(user_id, thread_id, display, kind, attachments, scene)
+    job.recorded_thread_id = recorded_thread_id or thread_id
     with _lock:
         _jobs[job.id] = job
     job.push(f'data: {{"type":"job","job_id":"{job.id}"}}\n\n')
@@ -123,7 +124,8 @@ def get(job_id: str, user_id: str) -> Optional[Job]:
 def running_for_thread(thread_id: str, user_id: str) -> Optional[Job]:
     """这个对话有没有正在跑（或刚跑完、还没被看到）的一轮。"""
     with _lock:
-        hits = [j for j in _jobs.values() if j.user_id == user_id and j.thread_id == thread_id]
+        hits = [j for j in _jobs.values() if j.user_id == user_id and
+                (j.thread_id == thread_id or getattr(j, 'recorded_thread_id', None) == thread_id)]
     hits.sort(key=lambda j: j.started, reverse=True)
     return hits[0] if hits else None
 

@@ -71,6 +71,50 @@ _graph = None
 _search = None   # 关键词检索 (query, top_k) -> [{skill_id, score, ...}]，推荐卡片兜底用
 
 
+# A request retains its own catalog snapshot across background generation.
+from contextvars import ContextVar
+from contextlib import contextmanager
+_catalog_context = ContextVar("agent_catalog", default=None)
+
+
+def _dep(name):
+    current = _catalog_context.get()
+    return current[name] if current is not None else globals()[name]
+
+
+def snapshot(scene=""):
+    from admin_api import skill_available
+    import product_catalog
+    values = {key: globals()[key] for key in
+              ("_executor", "_skills", "_fields_map", "_tools", "_tool_to_skill", "_system_prompt", "_graph", "_search")}
+    values["_skills"] = copy.deepcopy(_skills)
+    values["_fields_map"] = copy.deepcopy(_fields_map)
+    values["_executor"] = copy.copy(_executor) if _executor else None
+    if _executor:
+        values["_executor"].skill_prompts = dict(_executor.skill_prompts)
+        values["_executor"]._catalog_validated = True
+    allowed = {sid for sid, sk in values["_skills"].items()
+               if (skill_available(sid, scene) if scene else
+                   any(skill_available(sid, sc) for sc in product_catalog.skill_scenes(sid, sk.scene)))}
+    values["_skills"] = {sid:sk for sid,sk in values["_skills"].items() if sid in allowed}
+    if _search and getattr(_search, "__name__", "") == "keyword_search":
+        from functools import partial
+        values["_search"] = partial(_search, catalog=values["_skills"])
+    values["_tool_to_skill"] = {name:sid for name,sid in _tool_to_skill.items() if sid in allowed}
+    values["_tools"] = [t for t in _tools if not t["function"]["name"].startswith("run_")
+                       or t["function"]["name"] in values["_tool_to_skill"]]
+    return values
+
+
+@contextmanager
+def use_snapshot(values):
+    token = _catalog_context.set(values)
+    try:
+        yield
+    finally:
+        _catalog_context.reset(token)
+
+
 def configure(executor, skills: Dict[str, Any], fields_map: Dict[str, List[Dict[str, Any]]],
               search=None):
     """Flask 层启动时调用。fields_map 复用 simple_server 的 EXECUTABLE_FIELDS，
@@ -85,7 +129,7 @@ def configure(executor, skills: Dict[str, Any], fields_map: Dict[str, List[Dict[
 
 
 def ready() -> bool:
-    return _executor is not None and _graph is not None
+    return _dep('_executor') is not None and _dep('_graph') is not None
 
 
 # ── 工具定义 ────────────────────────────────────────────────
@@ -102,12 +146,12 @@ def _field_schema(f: Dict[str, Any]) -> Dict[str, Any]:
 def group_members(sid: str) -> List[str]:
     """和 sid 做同一件事的备选（含自己），按上架顺序；没有分组或组内只有自己时返回 [sid]。
     同组里排最前的是默认（最推荐）的那个。"""
-    skill = _skills.get(sid)
+    skill = _dep('_skills').get(sid)
     g = getattr(skill, "group", "") if skill else ""
-    if not g or _executor is None:
+    if not g or _dep('_executor') is None:
         return [sid]
-    ids = [s for s, k in _skills.items()
-           if getattr(k, "group", "") == g and s in _executor.skill_prompts]
+    ids = [s for s, k in _dep('_skills').items()
+           if getattr(k, "group", "") == g and s in _dep('_executor').skill_prompts]
     return ids or [sid]
 
 
@@ -118,11 +162,17 @@ def source_of(skill) -> Dict[str, Any]:
     return {"repo": skill.source_repo, "badge": skill.source_badge, "origin": skill.source_origin}
 
 
+def skill_identity(sid):
+    skill = _dep('_skills')[sid]
+    return {'skill_id':sid, 'skill_code':getattr(skill,'skill_code',''),
+            'skill_name':skill.name, 'skill_version':getattr(skill,'version',None)}
+
+
 def make_artifact(sid: str, output: str, truncated: bool, extra: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """extra：有专门管线的工具可以改价格和名称（简历修改的诊断步骤免费），或挂一个「下一步」按钮。"""
-    skill = _skills[sid]
+    skill = _dep('_skills')[sid]
     return {
-        "skill_id": sid,
+        **skill_identity(sid),
         "name": skill.name,
         "credits": skill.credits,   # 与前端 spend(tool.credits) 保持同一个价
         "output": output,
@@ -141,7 +191,7 @@ def _timed(label: str, fn):
         t0 = time.time()
         out = fn(msgs)
         n_in = sum(len(m.get("content") or "") for m in msgs)
-        print(f"⏱  {label}：{time.time() - t0:.1f} 秒｜模型 {getattr(_executor, 'model', '?')}｜"
+        print(f"⏱  {label}：{time.time() - t0:.1f} 秒｜模型 {getattr(_dep('_executor'), 'model', '?')}｜"
               f"输入 {n_in} 字，输出 {len(out or '')} 字", flush=True)
         return out
     return call
@@ -158,11 +208,13 @@ def run_skill(sid: str, params: Dict[str, str]):
     """执行一个工具。返回 SkillResult；有专门管线的工具会多一个 extra 属性，给结果卡片用。"""
     from skill_executor import SkillResult
     from admin_api import skill_available
-    skill = _skills.get(sid)
-    if skill and not skill_available(sid, skill.scene):
+    skill = _dep('_skills').get(sid)
+    if _catalog_context.get() is None and skill and not skill_available(sid, skill.scene):
         return SkillResult(success=False, output="", credits_used=0, error="该工具或场景已暂停使用")
+    if skill is None:
+        return SkillResult(success=False, output="", credits_used=0, error="该工具不属于当前场景或已暂停")
     if sid not in PIPELINE_SKILLS:
-        return _executor.execute(sid, params)
+        return _dep('_executor').execute(sid, params)
     from pii import mask_pii, unmask_pii
     import jd_decode
     import jd_match
@@ -186,7 +238,7 @@ def run_skill(sid: str, params: Dict[str, str]):
             d = resume_fix.diagnose(resume, role, _timed("简历修改·诊断", lambda m: _call_json(m, 3000)))
             res = SkillResult(success=True, output=unmask_pii(d["markdown"], mapping), credits_used=0)
             res.extra = {
-                "name": f"{_skills[sid].name} · 诊断",
+                "name": f"{_dep('_skills')[sid].name} · 诊断",
                 "credits": 0,
                 # 第二步还是这个工具的表单：简历和岗位带过去，追问清单预填进「补充的数据」
                 "next": {"label": "补充数据并重写", "skill_id": sid, "prefill": {
@@ -309,7 +361,7 @@ AI_DIGEST_TOOL = "ai_digest"
 
 def _router_ids() -> List[str]:
     """意图路由能选的工具 id：和交给模型的工具一致（每组同类只有默认那个）。"""
-    return [sid for sid in _tool_to_skill.values()]
+    return [sid for sid in _dep('_tool_to_skill').values()]
 
 
 def _tools_for(route: Optional[Dict[str, str]]) -> List[Dict[str, Any]]:
@@ -320,14 +372,14 @@ def _tools_for(route: Optional[Dict[str, str]]) -> List[Dict[str, Any]]:
     chat：不给工具，模型直接回答
     """
     if not route:
-        return _tools
+        return _dep('_tools')
     name = lambda t: t["function"]["name"]
     if route["route"] == "skill":
         want = "run_" + route["skill_id"].replace("-", "_")
-        picked = [t for t in _tools if name(t) in (want, "compare_skills")]
-        return picked or _tools
+        picked = [t for t in _dep('_tools') if name(t) in (want, "compare_skills")]
+        return picked or _dep('_tools')
     if route["route"] == "search":
-        picked = [t for t in _tools if name(t) == WEB_SEARCH_TOOL]
+        picked = [t for t in _dep('_tools') if name(t) == WEB_SEARCH_TOOL]
         return picked   # 没配联网搜索时是空的：等同于直接回答
     return []
 
@@ -369,7 +421,7 @@ def _system_with_date(user_id: Optional[str] = None, scene: str = "") -> str:
     有 user_id 时再拼一段工作台快照（当前在投的公司、阶段、下一步），让模型回答时能结合
     用户的实际求职进度，而不是把人当陌生人。
     """
-    base = f"今天是 {_today()}。\n\n" + _system_prompt
+    base = f"今天是 {_today()}。\n\n" + _dep('_system_prompt')
     rule = _scene_rule(scene)
     if rule:
         base += "\n\n" + rule
@@ -383,18 +435,18 @@ def _system_with_date(user_id: Optional[str] = None, scene: str = "") -> str:
 
 
 def _call_json(msgs: List[Dict[str, str]], max_tokens: int = 2000) -> str:
-    kwargs: Dict[str, Any] = dict(model=_executor.model, messages=msgs, temperature=0,
+    kwargs: Dict[str, Any] = dict(model=_dep('_executor').model, messages=msgs, temperature=0,
                                   max_tokens=max_tokens, extra_body=_extra_body())
     try:
-        resp = _executor.client.chat.completions.create(response_format={"type": "json_object"}, **kwargs)
+        resp = _dep('_executor').client.chat.completions.create(response_format={"type": "json_object"}, **kwargs)
     except Exception:
         # 有的网关/模型不认 response_format，去掉再试；解析时本来就做了宽松处理
-        resp = _executor.client.chat.completions.create(**kwargs)
+        resp = _dep('_executor').client.chat.completions.create(**kwargs)
     return resp.choices[0].message.content or ""
 
 
 def _call_text(msgs: List[Dict[str, str]], max_tokens: int = 6000) -> str:
-    resp = _executor.client.chat.completions.create(model=_executor.model, messages=msgs, temperature=0.4,
+    resp = _dep('_executor').client.chat.completions.create(model=_dep('_executor').model, messages=msgs, temperature=0.4,
                                                     max_tokens=max_tokens, extra_body=_extra_body())
     return resp.choices[0].message.content or ""
 
@@ -668,13 +720,13 @@ def _unmask(text: str, mapping: Dict[str, str]) -> str:
 
 def _extra_body() -> Optional[Dict[str, Any]]:
     """和 SkillExecutor 一致：推理型模型关思维链，省 token 也省延迟。"""
-    model = (getattr(_executor, "model", "") or "").lower()
+    model = (getattr(_dep('_executor'), "model", "") or "").lower()
     if model.startswith("kimi"):
         return {"thinking": {"type": "disabled"}, "temperature": 0.6}
     # deepseek 和智谱 glm 用同一种写法关思维链；glm 默认开着，一次分类能慢到十几秒
     if model.startswith("deepseek") or model.startswith("glm"):
         return {"thinking": {"type": "disabled"}}
-    if model.startswith("qwen") or getattr(_executor, "llm_provider", "") == "bailian":
+    if model.startswith("qwen") or getattr(_dep('_executor'), "llm_provider", "") == "bailian":
         return {"enable_thinking": False}
     return None
 
@@ -685,7 +737,7 @@ def agent_node(state: AgentState) -> Dict[str, Any]:
     api_messages = [{"role": "system", "content": _system_with_date()}] + masked
 
     kwargs: Dict[str, Any] = dict(
-        model=_executor.model,
+        model=_dep('_executor').model,
         messages=api_messages,
         temperature=0.3,
         max_tokens=2000,
@@ -693,10 +745,10 @@ def agent_node(state: AgentState) -> Dict[str, Any]:
     )
     # 来回次数用尽就不再给工具，逼模型收口回答，避免死循环
     if steps < MAX_STEPS:
-        kwargs["tools"] = _tools
+        kwargs["tools"] = _dep('_tools')
         kwargs["tool_choice"] = "auto"
 
-    resp = _executor.client.chat.completions.create(**kwargs)
+    resp = _dep('_executor').client.chat.completions.create(**kwargs)
     msg = resp.choices[0].message
 
     out: Dict[str, Any] = {
@@ -725,14 +777,14 @@ def _agent_decide(state: AgentState) -> str:
 
 def _compare(names: List[str]) -> str:
     """生成对比文本。字段缺失时退回 good_for / promise，不留空洞。"""
-    by_name = {s.name: s for s in _skills.values()}
+    by_name = {s.name: s for s in _dep('_skills').values()}
     rows = []
     missing = []
     for n in names:
         s = by_name.get(n)
         if s is None:
             # 容错：模型可能给的是 id 或带了多余字符
-            s = _skills.get(n) or next((x for x in _skills.values() if n in x.name or x.name in n), None)
+            s = _dep('_skills').get(n) or next((x for x in _dep('_skills').values() if n in x.name or x.name in n), None)
         if s is None:
             missing.append(n)
             continue
@@ -782,20 +834,20 @@ def tools_node(state: AgentState) -> Dict[str, Any]:
             reply(d["markdown"] if d else "今天的 AI 日报暂时取不到，如实告诉用户稍后再试。")
             continue
 
-        sid = _tool_to_skill.get(name)
+        sid = _dep('_tool_to_skill').get(name)
         if not sid:
             reply(f"没有名为 {name} 的工具。")
             continue
 
         # 必填信息缺失：不执行、不扣积分，让模型回头问用户
-        fields = _fields_map.get(sid, [])
+        fields = _dep('_fields_map').get(sid, [])
         lacking = [f["label"] for f in fields
                    if f.get("required") and not str(args.get(f["key"], "")).strip()]
         if lacking:
             reply(f"缺少必填信息：{'、'.join(lacking)}。不要执行，先向用户询问这些内容。")
             continue
 
-        skill = _skills[sid]
+        skill = _dep('_skills')[sid]
         # 选填项模型常常不传，但 prompt 模板是 str.format(**参数)，缺 key 会直接
         # 抛 KeyError 导致整次执行失败，所以没给的字段统一补一个明确的占位
         params = {k: str(v) for k, v in args.items()}
@@ -851,7 +903,7 @@ def run_turn(history: List[Dict[str, Any]], user_text: str) -> Dict[str, Any]:
 
     user_msg = {"role": "user", "content": user_text}
     base = _trim_history(history)
-    state = _graph.invoke(
+    state = _dep('_graph').invoke(
         {"messages": base + [user_msg], "artifacts": [], "steps": 0},
         {"recursion_limit": 40},
     )
@@ -903,32 +955,62 @@ def _fallback_query(user_texts: List[str]) -> str:
     return cur
 
 
-def recommend_for(reply: str, user_texts: List[str], limit: int = 3,
-                  fallback: bool = True) -> List[str]:
+def recommendation_details(reply: str, user_texts: List[str], limit: int = 3,
+                           fallback: bool = True) -> Dict[str, Any]:
     """决定本轮附哪些工具卡片。
 
     1. 回复里点名了的，就是它（模型自己说了推荐什么，卡片必须和话对得上）；
     2. 一个都没点名，用用户这一条发言做关键词检索兜底（fallback=False 时不兜底）。
 
-    只靠第 1 条是不稳的：模型有时只说「帮你改简历」而不写工具全名，卡片就没了。
-    平台上没有对应工具的需求（比如订机票），检索不到分够的结果，自然不出卡片。
-    联网查资讯的回答不兜底：那是在答事实问题，不是在找工具。
+    只记录已经存在的关键词检索排序分数，不推导模型置信度或推荐概率。
     """
     named = mentioned_skills(reply, limit)
-    if named or _search is None or not fallback:
-        return named
+    if named:
+        return {"source": "assistant_name_match", "eligible": True,
+                "candidates": [{"skill_id": sid, "match_method": "assistant_reply_name_match",
+                                "retrieval_score": None} for sid in named]}
+    if not fallback:
+        return {"source": "fallback_disabled", "eligible": True, "candidates": []}
+    if _dep('_search') is None:
+        return {"source": "search_unavailable", "eligible": True, "candidates": []}
     query = _fallback_query(user_texts)
     if not query:
-        return []
+        return {"source": "empty_query", "eligible": True, "candidates": []}
     try:
-        hits = _search(query, limit + 2) or []
+        hits = _dep('_search')(query, limit + 2) or []
     except Exception:
-        return []
-    ok = [h["skill_id"] for h in hits
-          if h.get("score", 0) >= FALLBACK_MIN_SCORE
-          and h["skill_id"] in _skills
-          and _executor is not None and h["skill_id"] in _executor.skill_prompts]
-    return ok[:limit]
+        return {"source": "search_error", "eligible": True, "candidates": []}
+    ok = [{"skill_id": h["skill_id"], "match_method": "keyword_search",
+           "retrieval_score": float(h.get("score", 0))}
+          for h in hits if h.get("score", 0) >= FALLBACK_MIN_SCORE
+          and h.get("skill_id") in _dep('_skills')
+          and _dep('_executor') is not None and h["skill_id"] in _dep('_executor').skill_prompts]
+    return {"source": "keyword_search" if ok else "no_match", "eligible": True,
+            "candidates": ok[:limit]}
+
+
+def recommend_for(reply: str, user_texts: List[str], limit: int = 3,
+                  fallback: bool = True) -> List[str]:
+    """Compatibility wrapper for callers that only need Skill IDs."""
+    return [c["skill_id"] for c in recommendation_details(reply, user_texts, limit, fallback)["candidates"]]
+
+
+def _display_recommendation_candidates(candidates: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Mirror client-side same-group expansion so actual card impressions can be validated."""
+    out: Dict[str, Dict[str, Any]] = {}
+    for candidate in candidates:
+        sid = candidate["skill_id"]
+        members = group_members(sid)
+        members = [sid] + [member for member in members if member != sid]
+        for option in members:
+            primary = option == sid
+            row = {"skill_id": option, "base_skill_id": sid, "is_primary": primary,
+                   "match_method": candidate.get("match_method", "") if primary else "same_group_alternative",
+                   "retrieval_score": candidate.get("retrieval_score") if primary else None}
+            current = out.get(option)
+            if current is None or primary:
+                out[option] = row
+    return list(out.values())
 
 
 def mentioned_skills(text: str, limit: int = 3) -> List[str]:
@@ -940,8 +1022,8 @@ def mentioned_skills(text: str, limit: int = 3) -> List[str]:
     if not text:
         return []
     hits = []
-    for sid, skill in _skills.items():
-        if _executor is None or sid not in _executor.skill_prompts:
+    for sid, skill in _dep('_skills').items():
+        if _dep('_executor') is None or sid not in _dep('_executor').skill_prompts:
             continue
         pos = text.find(skill.name)
         if pos != -1:
@@ -1016,8 +1098,8 @@ def run_turn_stream(history: List[Dict[str, Any]], user_text: str,
 
     # 先分流：Skill / 联网 / 直接回答。判断不出来就是 None，后面按原来的方式把全部工具交给模型
     plan = intent_router.route(
-        _executor.client, _executor.model,
-        intent_router.build_catalog(_skills, _router_ids()),
+        _dep('_executor').client, _dep('_executor').model,
+        intent_router.build_catalog(_dep('_skills'), _router_ids()),
         base, user_text, _router_ids(), _extra_body(),
     )
     if plan:
@@ -1032,7 +1114,7 @@ def run_turn_stream(history: List[Dict[str, Any]], user_text: str,
     route_tools = _tools_for(plan)
     route_hint = ""
     if plan:
-        sk = _skills.get(plan["skill_id"]) if plan["skill_id"] else None
+        sk = _dep('_skills').get(plan["skill_id"]) if plan["skill_id"] else None
         route_hint = _ROUTE_HINT[plan["route"]].format(name=getattr(sk, "name", ""))
 
     artifacts: List[Dict[str, Any]] = []
@@ -1047,7 +1129,7 @@ def run_turn_stream(history: List[Dict[str, Any]], user_text: str,
         while True:
             masked, mapping = _mask_all(messages)
             kwargs: Dict[str, Any] = dict(
-                model=_executor.model,
+                model=_dep('_executor').model,
                 messages=[{"role": "system", "content": _system_with_date(user_id, scene)
                            + (("\n\n" + route_hint) if route_hint else "")}] + masked,
                 temperature=0.3,
@@ -1069,7 +1151,7 @@ def run_turn_stream(history: List[Dict[str, Any]], user_text: str,
             # 这一步根本没给搜索工具（比如分流到了直接回答）就不用攒，边生成边发
             hold = web_search.configured() and any(t["function"]["name"] == WEB_SEARCH_TOOL for t in (kwargs.get("tools") or []))
             pending: List[str] = []
-            for chunk in _executor.client.chat.completions.create(**kwargs):
+            for chunk in _dep('_executor').client.chat.completions.create(**kwargs):
                 if not chunk.choices:
                     continue
                 delta = chunk.choices[0].delta
@@ -1187,8 +1269,8 @@ def run_turn_stream(history: List[Dict[str, Any]], user_text: str,
             # 平台工具不由模型直接执行：运行要消耗积分、用的是用户的资料，必须用户自己看过、
             # 点「运行」才算数。所以模型想用工具时，这里只把它已经问到的信息预填成表单交给前端；
             # 用户开了「同类工具让我自己挑」且有备选版本时，先让用户挑版本。
-            hit = next(((tc, _tool_to_skill.get(tc["function"]["name"])) for tc in tool_calls
-                        if _tool_to_skill.get(tc["function"]["name"])), None)
+            hit = next(((tc, _dep('_tool_to_skill').get(tc["function"]["name"])) for tc in tool_calls
+                        if _dep('_tool_to_skill').get(tc["function"]["name"])), None)
             if hit:
                 tc, sid = hit
                 try:
@@ -1199,12 +1281,12 @@ def run_turn_stream(history: List[Dict[str, Any]], user_text: str,
                 prefill = {k: str(v) for k, v in prefill.items() if str(v).strip()}
                 # 工作台预填：job 场景工具有匹配的投递时，自动把绑定的简历和 JD 填进来，
                 # 省去用户每次粘贴；只填模型没给值的字段，不覆盖模型已经采集到的内容
-                scene = getattr(_skills.get(sid), 'scene', '')
+                scene = scene or getattr(_dep('_skills').get(sid), 'scene', '')
                 if user_id and scene in ('job', 'abroad'):
                     try:
                         # 线索带上用户这句话：模型的参数里不一定写了公司 / 学校名
                         prefill, _ = workspace_context.form_prefill(
-                            user_id, [f["key"] for f in _fields_map.get(sid, [])],
+                            user_id, [f["key"] for f in _dep('_fields_map').get(sid, [])],
                             (user_text + " " + " ".join(prefill.values()))[:2000], prefill, kind=scene)
                     except Exception:
                         pass
@@ -1222,7 +1304,7 @@ def run_turn_stream(history: List[Dict[str, Any]], user_text: str,
                                    + "本轮不要再调用工具，也不要替用户决定或声称已经运行。"})
                 if not text.strip():
                     note = ("这件事有几款侧重不同的工具，先选一款，我再继续。" if pick
-                            else f"我准备用「{_skills[sid].name}」帮你处理，下面是需要确认的信息，检查后点运行。")
+                            else f"我准备用「{_dep('_skills')[sid].name}」帮你处理，下面是需要确认的信息，检查后点运行。")
                     holder = {"role": "assistant", "content": note}
                     messages.append(holder)
                     yield ev({"type": "token", "text": note})
@@ -1239,12 +1321,12 @@ def run_turn_stream(history: List[Dict[str, Any]], user_text: str,
                 if tc["id"] in answered:
                     continue
                 name = tc["function"]["name"]
-                sid = _tool_to_skill.get(name)
+                sid = _dep('_tool_to_skill').get(name)
                 step_id = "tool-" + tc["id"]
                 if sid:
-                    sk = _skills[sid]
+                    sk = _dep('_skills')[sid]
                     badge = getattr(sk, "source_badge", "")
-                    yield ev({"type": "tool_start", "name": sk.name})
+                    yield ev({"type": "tool_start", "name": sk.name, **skill_identity(sid), "tool_call_id": tc["id"]})
                     yield ev({"type": "step", "id": step_id, "state": "running",
                               "label": f"使用「{sk.name}」生成", "detail": badge})
                 out = tools_node({"messages": messages[:-1] + [
@@ -1252,12 +1334,12 @@ def run_turn_stream(history: List[Dict[str, Any]], user_text: str,
                 messages.extend(out["messages"])
                 for a in out.get("artifacts", []):
                     artifacts.append(a)
-                    yield ev({"type": "tool_done", "name": a["name"], "artifact": a})
+                    yield ev({"type": "tool_done", "name": a["name"], "artifact": a, **skill_identity(a["skill_id"]), "tool_call_id": tc["id"]})
                 if sid and not out.get("artifacts"):
-                    yield ev({"type": "tool_done", "name": _skills[sid].name, "artifact": None})
+                    yield ev({"type": "tool_done", "name": _dep('_skills')[sid].name, "artifact": None, **skill_identity(sid), "tool_call_id": tc["id"]})
                 if sid:
                     yield ev({"type": "step", "id": step_id, "state": "done" if out.get("artifacts") else "failed",
-                              "label": f"使用「{_skills[sid].name}」生成"})
+                              "label": f"使用「{_dep('_skills')[sid].name}」生成"})
 
             # 这一步搜过网页：交给新的研究流程（规划→官方优先搜索→摘取核对→评估→综合），本轮到此结束。
             if answered:
@@ -1304,11 +1386,36 @@ def run_turn_stream(history: List[Dict[str, Any]], user_text: str,
     user_texts = [m["content"] for m in base + [user_msg]
                   if m.get("role") == "user" and isinstance(m.get("content"), str)]
     done_ids = {a["skill_id"] for a in artifacts}
-    # 正等用户在备选版本里挑，这时再推别的工具卡片只会添乱
-    recommended = [] if (last_assistant.get("_choice") or last_assistant.get("_form")) else [
-        sid for sid in recommend_for(reply, user_texts, fallback=not researched) if sid not in done_ids]
+    # 正等用户在备选版本里挑，这时再推别的工具卡片只会添乱。
+    # 联网研究、自动路由到表单的轮次不属于卡片推荐机会，单独标记来源。
+    if last_assistant.get("_choice") or last_assistant.get("_form"):
+        recommendation = {"source": "automatic_skill_route" if plan and plan.get("route") == "skill" else "tool_form_shown",
+                          "eligible": False, "candidates": [],
+                          "route_ui": "choice" if last_assistant.get("_choice") else "form"}
+        route_skill = (plan or {}).get("skill_id", "")
+        option_ids = (last_assistant.get("_choice") or {}).get("skill_ids") or []
+        if last_assistant.get("_form"):
+            option_ids = [last_assistant["_form"].get("skill_id", "")]
+        recommendation["displayed"] = [
+            {"skill_id": sid, "base_skill_id": route_skill or sid, "is_primary": False,
+             "match_method": "automatic_route_option", "retrieval_score": None}
+            for sid in option_ids if sid]
+        recommended = []
+    elif researched:
+        recommendation = {"source": "web_research", "eligible": False, "candidates": []}
+        recommended = []
+    else:
+        recommendation = recommendation_details(reply, user_texts)
+        all_candidates = recommendation["candidates"]
+        recommendation["candidates"] = [c for c in all_candidates if c["skill_id"] not in done_ids]
+        if all_candidates and not recommendation["candidates"]:
+            recommendation["source"] = "already_executed"
+        recommended = [c["skill_id"] for c in recommendation["candidates"]]
+    if "displayed" not in recommendation:
+        recommendation["displayed"] = _display_recommendation_candidates(recommendation["candidates"])
     if recommended:
         last_assistant["_recommended"] = recommended
+    last_assistant["_recommendation"] = recommendation
 
     yield ev({
         "type": "done",
@@ -1316,6 +1423,9 @@ def run_turn_stream(history: List[Dict[str, Any]], user_text: str,
         "reply": full_reply,
         "artifacts": artifacts,
         "recommended": recommended,
+        "recommendation": recommendation,
+        "intent_route": plan.get("route", "unknown") if plan else "unknown",
+        "intent_skill_id": plan.get("skill_id", "") if plan else "",
         "sources": sources,
     })
 
@@ -1375,12 +1485,12 @@ def run_skill_stream(history: List[Dict[str, Any]], skill_id: str,
     if not ready():
         yield ev({"type": "error", "message": "Agent 未就绪：请配置 LLM API Key 后重启"})
         return
-    skill = _skills.get(skill_id)
-    if skill is None or skill_id not in _executor.skill_prompts:
+    skill = _dep('_skills').get(skill_id)
+    if skill is None or skill_id not in _dep('_executor').skill_prompts:
         yield ev({"type": "error", "message": "没有找到这个工具"})
         return
 
-    fields = _fields_map.get(skill_id, [])
+    fields = _dep('_fields_map').get(skill_id, [])
     lacking = [f["label"] for f in fields
                if f.get("required") and not str(fields_text.get(f["key"], "")).strip()]
     if lacking:
@@ -1482,10 +1592,11 @@ def run_skill_stream(history: List[Dict[str, Any]], skill_id: str,
                 yield ev({"type": "step", "id": "prof", "state": "done", "label": "查阅导师公开信息",
                           "detail": "没找到能确认是这位导师的公开信息，只按你提供的信息写"})
 
-        yield ev({"type": "tool_start", "name": skill.name})
+        yield ev({"type": "tool_start", "name": skill.name, **skill_identity(skill_id), "tool_call_id": call_id})
         yield ev({"type": "step", "id": "gen", "state": "running", "label": "生成结果"})
         result = run_skill(skill_id, params)
         if not result.success:
+            yield ev({"type":"tool_done", "name":skill.name, "artifact":None, **skill_identity(skill_id), "tool_call_id":call_id})
             yield ev({"type": "step", "id": "gen", "state": "failed", "label": "生成结果"})
             yield ev({"type": "error", "message": f"运行失败，没有扣积分：{result.error}"})
             return
@@ -1494,7 +1605,7 @@ def run_skill_stream(history: List[Dict[str, Any]], skill_id: str,
                   "detail": "内容较长，结尾可能被截断" if result.truncated else "完整"})
 
         art = make_artifact(skill_id, result.output, result.truncated, getattr(result, "extra", None))
-        yield ev({"type": "tool_done", "name": skill.name, "artifact": art})
+        yield ev({"type": "tool_done", "name": skill.name, "artifact": art, **skill_identity(skill_id), "tool_call_id": call_id})
     except Exception as e:
         yield ev({"type": "error", "message": _model_error(e)})
         return

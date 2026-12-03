@@ -13,6 +13,8 @@ export interface Scene {
   accent: string
   /** 用于场景卡的水色渐变 */
   gradient: string
+  enabled?: boolean
+  skillOrder?: string[]
 }
 
 export interface CreatorBadge {
@@ -60,11 +62,14 @@ export interface Review {
 }
 
 export interface Tool {
+  version?: number
   id: string
   name: string
   /** 一句话结果承诺 */
   promise: string
   scene: SceneId
+  scenes?: SceneId[]
+  sort?: number
   kind: ProductKind
   creatorId: string
   credits: number

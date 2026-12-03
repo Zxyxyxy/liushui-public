@@ -23,3 +23,6 @@ reportlab>=4.0,<5
 
 # 联网检索、模型探针脚本用到
 requests>=2.28
+
+# SKILL.md frontmatter (safe loader)
+PyYAML>=6.0.3,<7

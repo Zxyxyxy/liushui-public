@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import { useAuth } from '../store/AuthContext'
 import { useSkills } from '../store/SkillsContext'
 import { adminApi, display, sceneNames, useRecords, type Column, type Row } from './api'
@@ -73,10 +74,11 @@ export default function RecordsPage({ path }: { path: string }) {
     <PageHead title={config.title} description={config.description}><button onClick={reload}>刷新</button>{config.create && canWrite && <button className="adm-primary" disabled={opening} onClick={() => open()}>{opening ? '读取用户…' : config.create}</button>}</PageHead>
     {path === 'system/admins' && <Notice>所有者可管理权限和模型配置；运营管理员可处理业务；只读管理员仅可查看。停用管理权限不会删除用户账号。</Notice>}
     <Notice error>{error || actionError}</Notice><Notice>{notice}</Notice>
-    <DataTable items={data.items.filter((r: Row) => !filter || r.scene === filter || r.kind === filter)} columns={config.columns} loading={loading}
+    <DataTable className={path === 'users' ? 'adm-users-table' : undefined} items={data.items.filter((r: Row) => !filter || r.scene === filter || r.kind === filter)} columns={config.columns} loading={loading}
       controls={filterOptions.length ? <select aria-label={path === 'skills' ? '按场景筛选' : '按内容类型筛选'} value={filter} onChange={e => setFilter(e.target.value)}><option value="">全部{path === 'skills' ? '场景' : '类型'}</option>{filterOptions.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select> : undefined}
       actions={path === 'system/audit' || path === 'users/invites' ? undefined : row => <>
       {!['skills/scenes', 'system/admins'].includes(path) && <button className="adm-link" onClick={() => setSelected(row)}>查看详情</button>}
+      {path === 'users' && <Link className="adm-text-link" to={`/admin/users/${encodeURIComponent(row.id)}`}>查看会话</Link>}
       {canWrite && row.role !== 'owner' && <button className="adm-link" onClick={() => open(row)}>{path === 'users' ? '账号状态' : path === 'content' ? '审核' : path === 'users/tickets' ? '回复' : '编辑'}</button>}
     </>} />
     {edit && <EditDialog title={edit.id || edit.scene ? '编辑记录' : config.create || '新建记录'} initial={edit} fields={fields()} onClose={() => setEdit(null)} onSave={save} />}

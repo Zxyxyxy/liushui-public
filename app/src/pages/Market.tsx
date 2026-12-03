@@ -1,6 +1,7 @@
+import { useSceneCatalog } from '../store/SceneCatalogContext'
 import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { SCENES as ALL_SCENES, KIND_LABEL } from '../data/scenes'
+import { SCENES as ALL_SCENES, SCENE_MAP, KIND_LABEL } from '../data/scenes'
 import { CREATORS } from '../data/creators'
 import type { ProductKind, SceneId, Tool } from '../data/types'
 import { useApp } from '../store/AppContext'
@@ -13,8 +14,7 @@ import { searchToolsWithApi } from '../lib/searchWithApi'
 type Sort = 'hot' | 'rating' | 'cheap' | 'new'
 
 // 工具市场里的场景顺序：求职、留学的工具最多、用户最常找，放前面
-const MARKET_ORDER: SceneId[] = ['job', 'abroad', 'study', 'exam']
-const SCENES = MARKET_ORDER.map((id) => ALL_SCENES.find((s) => s.id === id)!).filter(Boolean)
+
 
 const SORTS: { id: Sort; label: string }[] = [
   { id: 'hot', label: '最多人用' },
@@ -31,6 +31,8 @@ const CREDIT_BANDS = [
 ] as const
 
 export function Market() {
+  const { version: sceneVersion } = useSceneCatalog()
+  const SCENES = ALL_SCENES.filter(s => s.enabled !== false)
   const [params, setParams] = useSearchParams()
   const { favorites, isFavorite } = useApp()
   const { skills: TOOLS, skillsMap } = useSkills()
@@ -96,7 +98,8 @@ export function Market() {
     const rank = kw && apiRanked ? new Map(apiRanked.map((id, i) => [id, i])) : null
 
     const list = TOOLS.filter((t) => {
-      if (scene !== 'all' && t.scene !== scene) return false
+      if (scene !== 'all' && SCENE_MAP[scene]?.enabled === false) return false
+      if (scene !== 'all' && !(t.scenes || [t.scene]).includes(scene)) return false
       if (kind !== 'all' && t.kind !== kind) return false
       if (!bandDef.test(t.credits)) return false
       if (creator !== 'all' && t.creatorId !== creator) return false
@@ -110,14 +113,18 @@ export function Market() {
     return list.sort((a, b) => {
       // 有关键词且后端给了排序时，相关度优先
       if (rank && sort === 'hot') return rank.get(a.id)! - rank.get(b.id)!
-      if (sort === 'hot') return b.users - a.users
+      if (sort === 'hot') {
+        const order = scene !== 'all' ? SCENE_MAP[scene].skillOrder || [] : []
+        const ar = order.indexOf(a.id), br = order.indexOf(b.id)
+        return (ar < 0 ? 1000 : ar) - (br < 0 ? 1000 : br) || (a.sort ?? 50) - (b.sort ?? 50) || b.users - a.users
+      }
       if (sort === 'rating') return b.rating - a.rating || b.reviewCount - a.reviewCount
       if (sort === 'cheap') return a.credits - b.credits
       return Number(!!b.isNew) - Number(!!a.isNew) || b.users - a.users
     })
     // TOOLS 是异步加载的：漏掉它会让 memo 停在首帧的空数组上，
     // 于是头部「18 个工具」和列表「找到 0 个工具」自相矛盾。
-  }, [TOOLS, q, scene, kind, band, creator, sort, favOnly, favorites, apiRanked])
+  }, [TOOLS, q, scene, kind, band, creator, sort, favOnly, favorites, apiRanked, sceneVersion])
 
   // 浏览模式：没搜关键词、没开其他筛选时，按四个场景分区展示；同一件事的几个版本合成一张卡。
   // 搜索和筛选时仍然平铺，搜到哪个版本就直接显示哪个。
@@ -132,7 +139,8 @@ export function Market() {
     }
     return SCENES.filter((sc) => scene === 'all' || sc.id === scene)
       .map((sc) => {
-        const inScene = TOOLS.filter((t) => t.scene === sc.id)
+        const rank = (t: Tool) => sc.skillOrder?.includes(t.id) ? sc.skillOrder.indexOf(t.id) : 1000 + (t.sort ?? 50)
+        const inScene = TOOLS.filter((t) => (t.scenes || [t.scene]).includes(sc.id)).sort((a, b) => rank(a) - rank(b))
         const seen = new Set<string>()
         const cards: { tool: Tool; variants: Tool[] }[] = []
         for (const t of inScene) {
@@ -142,11 +150,11 @@ export function Market() {
           group.forEach((x) => seen.add(x.id))
           cards.push({ tool: group[0], variants: group.slice(1) })
         }
-        cards.sort((a, b) => cmp(a.tool, b.tool))
+        cards.sort((a, b) => cmp(a.tool, b.tool) || rank(a.tool) - rank(b.tool))
         return { scene: sc, cards, total: inScene.length }
       })
       .filter((x) => x.cards.length > 0)
-  }, [browsing, TOOLS, scene, sort])
+  }, [browsing, TOOLS, scene, sort, sceneVersion])
 
   function updateUrl(next: Record<string, string | null>) {
     const p = new URLSearchParams(params)
@@ -173,7 +181,7 @@ export function Market() {
           <p className="mt-2.5 text-sm text-ink-500">
             {[
               `${TOOLS.length} 个工具`,
-              ...SCENES.map((sc) => `${sc.short} ${TOOLS.filter((t) => t.scene === sc.id).length}`),
+              ...SCENES.map((sc) => `${sc.short} ${TOOLS.filter((t) => (t.scenes || [t.scene]).includes(sc.id)).length}`),
             ].join(' · ')}
             ，像逛应用商店一样挑
           </p>
@@ -382,7 +390,7 @@ export function Market() {
                     </div>
                     <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
                       {cards.map(({ tool, variants }, i) => (
-                        <ToolCard key={tool.id} tool={tool} variants={variants} showScene={false} index={Math.min(i, 11)} />
+                        <ToolCard key={tool.id} tool={tool} variants={variants} activeScene={sc.id} showScene={false} index={Math.min(i, 11)} entrySource={q.trim() ? 'market_search' : 'market_browse'} />
                       ))}
                     </div>
                   </section>
@@ -391,7 +399,7 @@ export function Market() {
             ) : (
               <div key={`${sort}-${scene}-${kind}`} className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
                 {results.map((t, i) => (
-                  <ToolCard key={t.id} tool={t} index={Math.min(i, 11)} />
+                      <ToolCard key={t.id} tool={t} activeScene={scene === 'all' ? undefined : scene} index={Math.min(i, 11)} entrySource={q.trim() ? 'market_search' : 'market_browse'} />
                 ))}
               </div>
             )}
@@ -404,7 +412,7 @@ export function Market() {
                   {TOOLS.filter((t) => isFavorite(t.id))
                     .slice(0, 3)
                     .map((t, i) => (
-                      <ToolCard key={t.id} tool={t} index={i} />
+                      <ToolCard key={t.id} tool={t} index={i} entrySource={q.trim() ? 'market_search' : 'market_browse'} />
                     ))}
                 </div>
               </div>

@@ -1,3 +1,4 @@
+import { useSceneCatalog } from '../store/SceneCatalogContext'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { SCENES } from '../data/scenes'
@@ -13,6 +14,7 @@ import { Bubbles, FlowField } from '../components/water/Water'
 type Sort = 'hot' | 'new' | 'discussed'
 
 export function Community() {
+  useSceneCatalog()
   const { skills: TOOLS } = useSkills()
   const [params, setParams] = useSearchParams()
   const [scene, setScene] = useState<SceneId | 'all'>((params.get('tab') as SceneId) ?? 'all')

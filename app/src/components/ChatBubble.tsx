@@ -12,7 +12,7 @@ import { SkillChoice } from './SkillChoice'
 /** 助手消息下方可以触发的动作，由对话页实现 */
 export interface BubbleActions {
   /** 在会话里打开某个工具的参数表单 */
-  openTool: (skillId: string, prefill?: Record<string, string>) => void
+  openTool: (skillId: string, prefill?: Record<string, string>, recommendationId?: string) => void
   /** 保存某个结果到工作台 */
   save: (a: ChatArtifact) => void
   /** 发布经验帖 */
@@ -179,8 +179,9 @@ export function ChatBubble({ message, onRegenerate, actions, isLast, busy, lastI
       {recommendedIds.length > 0 && (
         <SkillChoice
           skillIds={recommendedIds}
+          recommendationId={message.recommendationId}
           disabled={busy}
-          onPick={(t) => actions.openTool(t.id)}
+          onPick={(t) => actions.openTool(t.id, undefined, message.recommendationId)}
         />
       )}
     </div>

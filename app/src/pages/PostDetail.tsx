@@ -1,3 +1,4 @@
+import { useSceneCatalog } from '../store/SceneCatalogContext'
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { SCENE_MAP } from '../data/scenes'
@@ -12,6 +13,7 @@ import { CreditPill, Empty, fmt, stag } from '../components/ui/Ui'
 import { Bubbles, Ripple } from '../components/water/Water'
 
 export function PostDetail() {
+  useSceneCatalog()
   const { id } = useParams()
   const nav = useNavigate()
   const { toast } = useApp()

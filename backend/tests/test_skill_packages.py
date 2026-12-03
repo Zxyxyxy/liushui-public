@@ -96,6 +96,8 @@ class SkillPackageTests(unittest.TestCase):
         app = Flask("catalog-test")
         skills = {s.id: s for s in load_skills_from_frontend_data()}
         namespace = {"app": app, "jsonify": jsonify, "skills_dict": skills, "admin_api": self.admin,
+                     "product_catalog": SimpleNamespace(synchronized=lambda fn: fn,
+                                                        skill_scenes=lambda sid, scene: [scene]),
                      "_executable_ids": lambda: set(skills), "EXECUTABLE_FIELDS": {},
                      "REAL_USAGE_STATS": True, "get_user_counts": lambda: {},
                      "get_review_stats": lambda sid: None, "package_info": packages.package_info}

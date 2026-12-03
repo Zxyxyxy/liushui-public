@@ -274,6 +274,7 @@ export interface ChatStep {
 export interface ChatForm {
   skillId: string
   prefill?: Record<string, string>
+  recommendationId?: string
 }
 
 /** 来源分级：官方一手来源 / 权威媒体 / 其他 */
@@ -336,6 +337,7 @@ export interface ChatMessage {
   form?: ChatForm
   artifacts?: ChatArtifact[]
   recommended?: string[]   // Agent 回复里点名推荐的 skill id 列表，前端渲染工具卡片
+  recommendationId?: string // 用于把曝光、点击和后续运行回连到这次推荐
   attachments?: { id: string; name: string }[]   // 用户消息带的文件（只展示名字）
   choice?: ChatChoice
   /** 这一轮是用户在表单里提交运行的：没有「重新生成」，只有「重新运行」。值是 skill id */
@@ -380,6 +382,10 @@ export interface StreamEvent {
   reply?: string
   artifacts?: ChatArtifact[]
   recommended?: string[]
+  recommendation_id?: string
+  recommendation?: { source: string; eligible: boolean; candidates: { skill_id: string; match_method?: string; retrieval_score?: number | null }[] }
+  intent_route?: 'skill' | 'search' | 'chat' | 'unknown'
+  intent_skill_id?: string
   sources?: ChatSource[]
   message?: string
 }
@@ -396,7 +402,7 @@ export async function* sendChatStream(
     signal?: AbortSignal
     attachments?: string[]
     /** 在会话里填完工具表单后提交：直接运行这个工具 */
-    runSkill?: { skillId: string; fields: FormSubmission }
+    runSkill?: { skillId: string; fields: FormSubmission; version?: number; credits?: number; recommendationId?: string; attributionId?: string }
     /** 从首页日报卡片进来：服务端直接回今天的日报，不经过模型、不扣积分 */
     digest?: boolean
     /** 在哪个场景里发的：新对话建在这个场景下 */
@@ -416,7 +422,7 @@ export async function* sendChatStream(
       thread_id: threadId,
       regenerate: opts?.regenerate,
       attachments: opts?.attachments?.length ? opts.attachments : undefined,
-      run_skill: opts?.runSkill ? { skill_id: opts.runSkill.skillId, fields: opts.runSkill.fields } : undefined,
+      run_skill: opts?.runSkill ? { skill_id: opts.runSkill.skillId, fields: opts.runSkill.fields, version: opts.runSkill.version, credits: opts.runSkill.credits, recommendation_id: opts.runSkill.recommendationId, entry_attribution_id: opts.runSkill.attributionId } : undefined,
       digest: opts?.digest || undefined,
       scene: opts?.scene || undefined,
     }),
@@ -434,6 +440,42 @@ export async function* sendChatStream(
   }
 
   yield* readSse(resp.body)
+}
+
+/** Best-effort recommendation analytics; interaction failures must never block chat use. */
+export async function trackRecommendationEvent(
+  recommendationId: string,
+  skillId: string,
+  eventType: 'exposure' | 'click' | 'form_open',
+): Promise<void> {
+  try {
+    await authFetch(`/skill-recommendations/${encodeURIComponent(recommendationId)}/events`, {
+      method: 'POST',
+      body: JSON.stringify({
+        event_type: eventType,
+        skill_id: skillId,
+        event_id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      }),
+    })
+  } catch { /* analytics must not interrupt the user flow */ }
+}
+
+/** Best-effort Skill entry attribution; only identifiers and coarse events are sent. */
+export async function trackSkillEntryEvent(
+  attributionId: string,
+  skillId: string,
+  scene: string,
+  source: 'market_search' | 'market_browse' | 'detail_direct' | 'chat_direct' | 'workspace_direct',
+  eventType: 'entry_open' | 'chat_loaded',
+  threadId?: string,
+  turnId?: string,
+): Promise<void> {
+  try {
+    await authFetch('/skill-entry-events', {
+      method: 'POST',
+      body: JSON.stringify({ attribution_id: attributionId, skill_id: skillId, scene, source, event_type: eventType, thread_id: threadId, turn_id: turnId }),
+    })
+  } catch { /* analytics must not interrupt the user flow */ }
 }
 
 async function* readSse(body: ReadableStream<Uint8Array>): AsyncGenerator<StreamEvent> {

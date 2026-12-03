@@ -56,6 +56,8 @@ import model_settings
 model_settings.apply()
 
 app = Flask(__name__)
+import sys
+app.extensions['product_runtime'] = sys.modules[__name__]
 # Authorization 头不在 CORS 默认放行的范围里，不显式声明浏览器预检会失败
 CORS(app, allow_headers=["Content-Type", "Authorization"])
 
@@ -90,9 +92,18 @@ admin_api.init_tables()
 app.register_blueprint(admin_api.bp)
 from skill_packages import bp as skill_packages_bp, package_info
 app.register_blueprint(skill_packages_bp)
+import product_catalog
+product_catalog.init_tables()
+import conversation_records
+conversation_records.init_tables()
+import skill_recommendations
+skill_recommendations.init_tables()
+import admin_conversations
+app.register_blueprint(admin_conversations.bp)
 _base_skill_prices = {s.id: s.credits for s in skills_list}
 
 @app.before_request
+@product_catalog.synchronized
 def refresh_skill_settings():
     if request.path.startswith('/api/') and not request.path.startswith('/api/admin/'):
         skill_settings, _ = admin_api.controls()
@@ -574,7 +585,7 @@ def _executable_ids():
     return set(skill_executor.skill_prompts.keys()) if skill_executor else set()
 
 
-def keyword_search(query: str, top_k: int = 5):
+def keyword_search(query: str, top_k: int = 5, catalog=None):
     """关键词匹配检索"""
     scores = []
     query_lower = query.lower()
@@ -592,8 +603,8 @@ def keyword_search(query: str, top_k: int = 5):
         '面试': ['面试', 'interview'],
     }
 
-    for skill_id, skill in skills_dict.items():
-        if not admin_api.skill_available(skill_id, skill.scene):
+    for skill_id, skill in (skills_dict if catalog is None else catalog).items():
+        if catalog is None and not any(admin_api.skill_available(skill_id, sc) for sc in product_catalog.skill_scenes(skill_id,skill.scene)):
             continue
         score = 0
 
@@ -691,6 +702,78 @@ def _check_skill_wiring():
 
 _check_skill_wiring()
 
+# Published catalog overlays the code-backed defaults; drafts never enter the runtime.
+import copy
+from skill_retrieval import Skill as CatalogSkill
+from skill_executor import SkillExecutor as CatalogExecutor
+_catalog_base_skills = copy.deepcopy(skills_dict)
+_catalog_base_fields = copy.deepcopy(EXECUTABLE_FIELDS)
+_catalog_base_prompts = CatalogExecutor.__new__(CatalogExecutor)._load_skill_prompts()
+
+
+def catalog_skill(sid):
+    """Admin editor source, including the code-backed skills not yet customized."""
+    source = _catalog_base_skills.get(sid)
+    if not source:
+        return None
+    d = {
+        'id': source.id, 'name': source.name, 'promise': source.promise,
+        'scene': source.scene, 'scenes': [source.scene], 'tags': source.tags,
+        'good_for': source.good_for, 'needs': source.needs, 'credits': source.credits,
+        'fields': _catalog_base_fields.get(sid, []),
+        'prompt': _catalog_base_prompts.get(sid, ''), 'icon': '✨',
+        'sample': {'input':'','output':''}, 'sort': 50,
+        'source_repo':source.source_repo, 'source_origin':source.source_origin,
+        'source_badge':source.source_badge, 'recommend_reason':source.recommend_reason,
+        'group':source.group, 'variant_label':source.variant_label,
+        'compare_dims':source.compare_dims,
+    }
+    return d
+
+
+@product_catalog.synchronized
+def refresh_product_catalog():
+    """Replace runtime metadata, fields and prompts from one committed snapshot."""
+    active = product_catalog.published_skills()
+    versions = product_catalog.skill_rows()
+    global skills_dict, EXECUTABLE_FIELDS, skill_executor
+    skills_dict = copy.deepcopy(_catalog_base_skills)
+    EXECUTABLE_FIELDS = copy.deepcopy(_catalog_base_fields)
+    if skill_executor:
+        skill_executor = copy.copy(skill_executor)
+        skill_executor.skill_prompts = dict(_catalog_base_prompts)
+    for sid, d in active.items():
+        base = skills_dict.get(sid)
+        if base is None:
+            base = CatalogSkill(id=sid, name=d['name'], promise=d['promise'], scene=d['scene'],
+                                tags=d['tags'], good_for=d['good_for'], needs=d['needs'])
+        for name in ('name','promise','scene','tags','good_for','needs','credits',
+                     'source_repo','source_origin','source_badge','recommend_reason',
+                     'group','variant_label','compare_dims'):
+            setattr(base,name,d[name])
+        base.version=versions[sid]['version']
+        base.skill_code=versions[sid]['skill_code']
+        base.scenes=d['scenes']
+        base.icon=d['icon']
+        base.sample=d['sample']
+        base.sort=d['sort']
+        skills_dict[sid]=base
+        EXECUTABLE_FIELDS[sid]=d['fields']
+        if skill_executor:
+            skill_executor.skill_prompts[sid]=d['prompt']
+    _base_skill_prices.clear()
+    _base_skill_prices.update({sid:s.credits for sid,s in skills_dict.items()})
+    if skill_executor:
+        try:
+            from graph import agent as agent_graph
+            agent_graph.configure(skill_executor,skills_dict,EXECUTABLE_FIELDS,search=keyword_search)
+        except NameError:
+            pass  # startup: keyword_search is defined later
+
+
+product_catalog.seed_skills({sid:catalog_skill(sid) for sid in _catalog_base_skills})
+refresh_product_catalog()
+
 # 图要用到 keyword_search 作兜底，所以放在它定义之后初始化
 _init_graph()
 
@@ -756,6 +839,7 @@ def search_skills():
 
 
 @app.route('/api/skills', methods=['GET'])
+@product_catalog.synchronized
 def list_skills():
     """获取所有 skills - 完整前端数据格式"""
     try:
@@ -777,7 +861,8 @@ def list_skills():
         real_users = get_user_counts() if REAL_USAGE_STATS else {}
 
         for skill_id, skill in skills_dict.items():
-            if not admin_api.skill_available(skill_id, skill.scene):
+            linked=product_catalog.skill_scenes(skill_id,skill.scene)
+            if not any(admin_api.skill_available(skill_id,sc) for sc in linked):
                 continue
             is_exec = skill_id in executable_skills
             # 可执行 skill 用定制表单；其余用兜底单框
@@ -790,9 +875,13 @@ def list_skills():
 
             skills.append({
                 "id": skill.id,
+                "version": getattr(skill,'version',1),
+                "skill_code": getattr(skill,'skill_code',''),
                 "name": skill.name,
                 "promise": skill.promise,
                 "scene": skill.scene,
+                "scenes": linked,
+                "sort": getattr(skill,'sort',50),
                 "kind": "tool",
                 "creatorId": "official",
                 "tags": skill.tags,
@@ -818,11 +907,11 @@ def list_skills():
                 "fileTypes": [],
                 "outputTypes": ["文本"],
                 "externalData": [],
-                "sample": {"input": "（示例输入）", "output": "（示例输出）"},
+                "sample": getattr(skill,'sample',{"input": "（示例输入）", "output": "（示例输出）"}),
                 "isOfficial": True,
                 "isNew": False,
                 "isHot": users_count > 40000,
-                "icon": "✨",
+                "icon": getattr(skill,'icon','✨'),
                 "is_executable": is_exec,
                 **({"localPackage": package_info(skill_id)} if skill_id == "resume-fix" else {}),
                 **({"sourceInfo": {
@@ -842,6 +931,15 @@ def list_skills():
 
     except Exception as e:
         return jsonify({"success": False, "error": str(e)}), 500
+
+
+@app.route('/api/scenes', methods=['GET'])
+@product_catalog.synchronized
+def public_scenes():
+    items=product_catalog.scenes()
+    for item in items:
+        item['skill_order']=product_catalog.scene_skill_order(item['id'])
+    return jsonify(success=True,items=items)
 
 
 # 旧的 /api/execute 和 /api/flow 已下线：它们只校验登录、不扣积分，登录用户可以绕过积分无限调用模型。
@@ -891,6 +989,8 @@ def _display_messages(raw):
             item["artifacts"] = arts
         if recs:
             item["recommended"] = recs
+        if m.get("_recommendation_id"):
+            item["recommendationId"] = m["_recommendation_id"]
         if m.get("_choice"):
             item["choice"] = m["_choice"]
         if m.get("_sources"):
@@ -901,7 +1001,8 @@ def _display_messages(raw):
             item["inferred"] = m.get("_inferred") or []
 
         if m.get("_form"):
-            item["form"] = {"skillId": m["_form"]["skill_id"], "prefill": m["_form"].get("prefill") or {}}
+            item["form"] = {"skillId": m["_form"]["skill_id"], "prefill": m["_form"].get("prefill") or {},
+                            "recommendationId": m.get("_recommendation_id") or None}
         if m.get("_run"):
             item["run"] = m["_run"]   # 这一轮是用户在表单里提交运行的，没有「重新生成」，只有「重新运行」
         out.append(item)
@@ -1459,7 +1560,55 @@ def _json_dumps(o):
     return json.dumps(o, ensure_ascii=False)
 
 
+@app.route('/api/skill-recommendations/<attempt_id>/events', methods=['POST'])
+def skill_recommendation_event(attempt_id):
+    """Record an authenticated interaction with a Skill recommendation card."""
+    user = current_user()
+    if not user:
+        return auth_required_response()
+    data = request.get_json(silent=True) or {}
+    try:
+        saved = skill_recommendations.record_client_event(
+            attempt_id=attempt_id, user_id=user['id'],
+            event_type=str(data.get('event_type') or ''),
+            skill_id=str(data.get('skill_id') or ''),
+            event_id=str(data.get('event_id') or ''))
+    except ValueError as e:
+        return jsonify(success=False, error=str(e)), 400
+    if not saved:
+        return jsonify(success=False, error='推荐记录不存在或 Skill 不匹配'), 404
+    return jsonify(success=True)
+
+
+@app.route('/api/skill-entry-events', methods=['POST'])
+def skill_entry_event():
+    """Record a coarse Skill entry path; query terms and conversation text are excluded."""
+    user = current_user()
+    if not user:
+        return auth_required_response()
+    data = request.get_json(silent=True) or {}
+    skill_id = str(data.get('skill_id') or '').strip()
+    skill = skills_dict.get(skill_id)
+    if not skill:
+        return jsonify(success=False, error='没有找到这个 Skill'), 404
+    scene = str(data.get('scene') or getattr(skill, 'scene', '') or '')
+    if scene not in THREAD_SCENES:
+        scene = getattr(skill, 'scene', '')
+    try:
+        saved = skill_recommendations.record_entry_event(
+            attribution_id=str(data.get('attribution_id') or ''), user_id=user['id'],
+            skill_id=skill_id, scene=scene, source=str(data.get('source') or ''),
+            event_type=str(data.get('event_type') or ''),
+            thread_id=str(data.get('thread_id') or ''),turn_id=str(data.get('turn_id') or ''))
+    except ValueError as e:
+        return jsonify(success=False, error=str(e)), 400
+    if not saved:
+        return jsonify(success=False, error='入口记录不存在或 Skill 不匹配'), 404
+    return jsonify(success=True)
+
+
 @app.route('/api/chat/stream', methods=['POST'])
+@product_catalog.synchronized
 def chat_stream():
     """Agent 对话流式接口，SSE。
 
@@ -1506,13 +1655,25 @@ def chat_stream():
                                   headers={'X-Accel-Buffering': 'no', 'Cache-Control': 'no-cache'})
 
     run_info = None
+    run_recommendation_id = ''
+    run_entry_attribution_id = ''
     if run_skill and not regenerate:
         rsid = str(run_skill.get('skill_id') or '')
         if rsid not in skills_dict or skill_executor is None or rsid not in skill_executor.skill_prompts:
             return _sse_err("没有找到这个工具")
+        if run_skill.get('version') is not None and run_skill['version'] != getattr(skills_dict[rsid],'version',1):
+            return _sse_err('工具配置已更新，请刷新并重新确认表单与积分',409)
+        if run_skill.get('credits') is not None and run_skill['credits'] != skills_dict[rsid].credits:
+            return _sse_err('工具积分已调整，请刷新并重新确认',409)
         resolved, ferr = _resolve_form_fields(user_id, rsid, run_skill.get('fields'))
         if ferr:
             return _sse_err(ferr)
+        run_recommendation_id = str(run_skill.get('recommendation_id') or '').strip()[:100]
+        if run_recommendation_id and not skill_recommendations.is_user_candidate(run_recommendation_id, user_id, rsid):
+            return _sse_err('推荐记录与所选 Skill 不匹配，请重新选择', 400)
+        entry_candidate = str(run_skill.get('entry_attribution_id') or '').strip()[:120]
+        if entry_candidate and skill_recommendations.has_user_entry(entry_candidate, user_id, rsid):
+            run_entry_attribution_id = entry_candidate
         run_info = (rsid, *resolved)
         typed_title = f"使用「{skills_dict[rsid].name}」"
     elif attach_ids and not regenerate:
@@ -1595,7 +1756,9 @@ def chat_stream():
     # 表单运行要花积分：先在服务端预扣，成功落库才算数，失败/中断/落库失败一律退回。
     # ref 每次请求唯一；同一个请求重复提交不会重复扣（账本上有唯一约束）。
     charge_ref = None
-    if run_info and not admin_api.skill_available(run_info[0], skills_dict[run_info[0]].scene):
+    if scene and not dict(admin_api.controls()[1]).get(scene, True):
+        return _sse_err('该场景已暂停使用，历史记录仍可查看', 403)
+    if run_info and not admin_api.skill_available(run_info[0], scene or skills_dict[run_info[0]].scene):
         return _sse_err("该工具或场景已暂停使用", 403)
     if run_info:
         csk = skills_dict[run_info[0]]
@@ -1612,13 +1775,42 @@ def chat_stream():
 
     def refund(reason: str):
         if charge_ref:
-            refund_credits(user_id, charge_ref, f"退款 · {skills_dict[run_info[0]].name} {reason}")
+            refund_credits(user_id, charge_ref, f"退款 · {csk.name} {reason}")
 
     # 进度识别的守门结果由意图分流顺带给出（分流和识别并行跑，识别在这里等它最多几秒）
     progress_gate = _Gate()
     job_id_box = [""]   # 任务编号要等 turn_jobs.start 之后才有，produce 落库时用它补对话编号
 
-    def produce():
+    # Preserve every accepted attempt, including cancellations and regenerated versions.
+    original_thread_id = thread_id
+    if thread_id:
+        conversation_records.backfill_history(thread_id)
+    else:
+        thread_id = create_thread(user_id, title=typed_title[:30], scene=scene)
+    run_snapshot = agent_graph.snapshot(scene)
+    run_catalog = run_snapshot["_skills"]
+    initial_skill = run_catalog.get(run_info[0]) if run_info else None
+    initial_identity = {'skill_id':initial_skill.id, 'skill_code':getattr(initial_skill,'skill_code',''),
+                        'skill_name':initial_skill.name, 'skill_version':getattr(initial_skill,'version',None)} if initial_skill else {}
+    turn_id = conversation_records.start_turn(
+        thread_id, user_id, scene, typed_title if run_info else user_extra.get('_text', message),
+        'run' if run_info else 'regenerate' if regenerate else 'message',
+        run_info[0] if run_info else '', run_info[3] if run_info else user_extra.get('_attachments'),
+        run_info[1] if run_info else None, skill_snapshot=initial_identity)
+    recorder = conversation_records.Recorder(turn_id, run_recommendation_id, user_id,
+                                              run_info[0] if run_info and run_recommendation_id else '',
+                                              run_entry_attribution_id, run_info[0] if run_info and run_entry_attribution_id else '',
+                                              thread_id)
+    if run_recommendation_id and run_info:
+        skill_recommendations.record_server_event(
+            attempt_id=run_recommendation_id, user_id=user_id, event_type='run_started',
+            skill_id=run_info[0], turn_id=turn_id)
+    if run_entry_attribution_id and run_info:
+        skill_recommendations.record_attributed_run(
+            attribution_id=run_entry_attribution_id, user_id=user_id, skill_id=run_info[0],
+            event_type='run_started', thread_id=thread_id, turn_id=turn_id)
+
+    def produce_inner():
         final_data = None
         settled = False   # 是否走到了落库成功；没走到就退款
         try:
@@ -1634,6 +1826,7 @@ def chat_stream():
                     obj = _json.loads(line)
                 except Exception:
                     obj = {}
+                recorder.event(obj)
                 if obj.get('type') == 'done':
                     # 拦截 done，落库后再统一发一次带 thread_id 的版本
                     final_data = obj
@@ -1643,20 +1836,25 @@ def chat_stream():
         except GeneratorExit:
             # 只有用户明确点了停止才会走到这里（任务被取消）：这一轮不落库，预扣的积分退回
             refund("已取消")
+            recorder.finish('cancelled')
             raise
         except Exception as e:
             refund("运行失败")
+            recorder.finish('failed', error=str(e)[:2000])
             yield f'data: {{"type":"error","message":"{str(e)}"}}\n\n'
             return
 
         if final_data is None:
             refund("运行失败")   # 工具执行失败（流里已经发过 error）：没出结果，退款
+            recorder.finish('failed')
             return
 
         # 落库（和非流式接口保持一致）
         try:
             nonlocal thread_id
             new_messages = final_data.get('new_messages', [])
+            for persisted_message in new_messages:
+                persisted_message['_usage_turn_id'] = turn_id
             artifacts = final_data.get('artifacts', [])
 
             if thread_id and get_thread(thread_id) is None:
@@ -1664,20 +1862,36 @@ def chat_stream():
                 yield 'data: {"type":"error","message":"会话已被删除"}\n\n'
                 return
 
+            recommendation_id = ''
+            if not run_info and not want_digest:
+                decision = final_data.get('recommendation')
+                if not isinstance(decision, dict):
+                    decision = {"source": "no_match", "eligible": True, "candidates": []}
+                recommendation_id = skill_recommendations.create_attempt(
+                    user_id=user_id, thread_id=thread_id, turn_id=turn_id, scene=scene,
+                    decision=decision,
+                    intent_route=final_data.get('intent_route', 'unknown'),
+                    intent_skill_id=final_data.get('intent_skill_id', ''),
+                    attachment_count=len(user_extra.get('_attachments') or []))
+                target = next((m for m in reversed(new_messages) if m.get('_recommendation')), None)
+                if target is None:
+                    target = next((m for m in reversed(new_messages) if m.get('role') == 'assistant'), None)
+                if target is not None:
+                    target['_recommendation_id'] = recommendation_id
+
             if not regenerate and not thread_id:
                 thread_id = create_thread(user_id, scene=scene)
 
             # 工具结果自动进工作台（服务端写，不依赖前端点「保存」）；表单里的公司岗位留作归类线索。
             # 先写结果再落消息：结果编号挂在卡片上一起存进历史，刷新后卡片仍能「归到投递」
             for art in artifacts:
-                db_add_run(art['skill_id'], user_id, art['credits'], 'success',
-                           f"{art['name']}（对话）")
+                sk = run_catalog.get(art['skill_id'])
+                art['scene'] = scene or (sk.scene if sk else '')
                 try:
-                    sk = skills_dict.get(art['skill_id'])
                     art['output_id'] = workspace_db.record_output(
-                        user_id, sk.scene if sk else '', art['skill_id'], art['name'], art['credits'],
+                        user_id, scene or (sk.scene if sk else ''), art['skill_id'], art['name'], art['credits'],
                         art.get('output', ''), thread_id, run_info[1] if run_info else None)
-                    art['scene'] = sk.scene if sk else ''
+                    art['scene'] = scene or (sk.scene if sk else '')
                     # 表单里填的公司正好对上唯一一条投递：直接归过去，卡片上会显示「已归到 X」，用户可以改
                     if art['scene'] in ('job', 'abroad') and run_info:
                         import progress
@@ -1689,6 +1903,10 @@ def chat_stream():
                                 workspace_db.link_thread(user_id, hit['id'], thread_id)
                 except Exception as e:
                     print(f"⚠️  工具结果写入工作台失败：{e}")
+
+                db_add_run(art['skill_id'], user_id, art['credits'], 'success',
+                           f"{art['name']}（对话）", thread_id, turn_id, art.get('output_id', ''),
+                           scene=art['scene'], skill_version=getattr(sk,'version',None))
 
             # 要落库的消息里挂的是结果卡片的另一份副本：把结果编号也写上，刷新后卡片仍能「归到投递」
             ids = {(a['skill_id'], a.get('output', '')): a for a in artifacts}
@@ -1706,6 +1924,8 @@ def chat_stream():
                 append_messages(thread_id, new_messages)
                 set_thread_title(thread_id, typed_title[:30])
             workspace_db.bind_pending_thread(job_id_box[0], thread_id)
+            if recommendation_id:
+                skill_recommendations.mark_delivered(recommendation_id, turn_id)
 
             done_payload = {
                 "type": "done",
@@ -1713,15 +1933,25 @@ def chat_stream():
                 "reply": final_data.get('reply', ''),
                 "artifacts": artifacts,
                 "recommended": final_data.get('recommended', []),
+                "recommendation_id": recommendation_id,
+                "recommendation": final_data.get('recommendation', {}),
+                "intent_route": final_data.get('intent_route', 'unknown'),
+                "intent_skill_id": final_data.get('intent_skill_id', ''),
                 "sources": final_data.get('sources', []),
                 "balance": get_balance(user_id),   # 前端用服务端余额刷新显示
             }
+            recorder.finish('success', new_messages)
             settled = True
             yield f'data: {_json.dumps(done_payload, ensure_ascii=False)}\n\n'
         except Exception as e:
             if not settled:
                 refund("保存失败")
+            recorder.finish('failed', error='保存失败：' + str(e)[:2000])
             yield f'data: {{"type":"error","message":"落库失败: {str(e)}"}}\n\n'
+
+    def produce():
+        with agent_graph.use_snapshot(run_snapshot):
+            yield from produce_inner()
 
     # 生成放在后台任务里跑，和这次 HTTP 连接解耦：用户中途离开对话页（连接断了），这一轮照样跑完、照样落库。
     # 只有明确点「停止」（/api/chat/cancel）才会取消。前端回到对话页时用 /api/chat/live/<thread_id> 接着看。
@@ -1732,8 +1962,8 @@ def chat_stream():
         display, kind = "看看今天的 AI 日报", "digest"
     else:
         display, kind = (user_extra.get('_text') if '_text' in user_extra else message), ("regenerate" if regenerate else "message")
-    job = turn_jobs.start(user_id, thread_id or None, produce, display=display, kind=kind,
-                          attachments=user_extra.get('_attachments') or [], scene=scene)
+    job = turn_jobs.start(user_id, original_thread_id or None, produce, display=display, kind=kind,
+                          attachments=user_extra.get('_attachments') or [], scene=scene, recorded_thread_id=thread_id)
     job_id_box[0] = job.id
     if kind == "message":
         # 只看用户自己打的字：带附件时 message 里拼了文件全文，不能拿来识别进度

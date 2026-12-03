@@ -2550,7 +2550,7 @@ PDF 格式，文件名用 Lastname_Firstname_CV.pdf；除非项目明确要求�
             from admin_api import skill_available
             from skill_retrieval import load_skills_from_frontend_data
             catalog = {s.id: s for s in load_skills_from_frontend_data()}
-            if skill_id in catalog and not skill_available(skill_id, catalog[skill_id].scene):
+            if not getattr(self, '_catalog_validated', False) and skill_id in catalog and not skill_available(skill_id, catalog[skill_id].scene):
                 return SkillResult(success=False, output="", credits_used=0, error="该工具或场景已暂停使用")
             # 1. 获取 prompt 模板
             if skill_id not in self.skill_prompts:

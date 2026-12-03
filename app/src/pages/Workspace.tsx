@@ -1,3 +1,4 @@
+import { useSceneCatalog } from '../store/SceneCatalogContext'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
@@ -15,7 +16,7 @@ import { useChatSession } from '../lib/useChatSession'
 import { useConversationFiles } from '../lib/useConversationFiles'
 import { SplitHandle } from '../components/SplitHandle'
 import '../components/conversation-files.css'
-import { classifyScene, fetchChatThreads, wsApi, type ChatArtifact, type ChatThread, type WsFull, type WsKind, type WsOutput } from '../lib/api'
+import { classifyScene, fetchChatThreads, trackSkillEntryEvent, wsApi, type ChatArtifact, type ChatThread, type WsFull, type WsKind, type WsOutput } from '../lib/api'
 import { SCENE_MAP } from '../data/scenes'
 import { SCENE_CHAT, SCENE_ORDER, isSceneId, matchScene } from '../data/sceneChat'
 
@@ -44,6 +45,7 @@ const load = <T,>(key: string, ok: (v: string) => boolean, fallback: T, map: (v:
 const save = (key: string, v: string) => { try { localStorage.setItem(key, v) } catch { /* ignored */ } }
 
 export function Workspace() {
+  useSceneCatalog()
   const { user, ready, openAuth, modalOpen } = useAuth()
   const { skillsMap } = useSkills()
   const nav = useNavigate()
@@ -150,7 +152,7 @@ export function Workspace() {
     setDrawer(false)
   }, [setParams])
 
-  type NavState = { openTool?: string; initial?: string; digest?: boolean } | null
+  type NavState = { openTool?: string; initial?: string; digest?: boolean; entryAttribution?: { id: string; source: 'market_search' | 'market_browse' | 'detail_direct'; skillId: string; scene: string } } | null
   const wantTool = (loc.state as NavState)?.openTool
   const initial = (loc.state as NavState)?.initial
   // 首页日报卡片点「看完整日报」：开一段新对话直接给今天的日报（服务端直接回，不扣积分）
@@ -206,9 +208,19 @@ export function Workspace() {
     if (!wantTool || !ready || Object.keys(skillsMap).length === 0) return
     nav(loc.pathname + loc.search, { replace: true, state: null })
     if (!user) { openAuth(); return }
-    const sc = skillsMap[wantTool]?.scene
+    const target = skillsMap[wantTool]
+    const sc = scene && (target?.scenes || [target?.scene]).includes(scene) ? scene : target?.scene
     if (isSceneId(sc) && sc !== scene) go({ scene: sc }, true)
-    chat.openTool(wantTool)
+    const entry = (loc.state as NavState)?.entryAttribution
+    const attributionId = entry?.skillId === wantTool ? entry.id : (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`)
+    const source: 'market_search' | 'market_browse' | 'detail_direct' | 'workspace_direct' = entry?.skillId === wantTool ? entry.source : 'workspace_direct'
+    const attribution = { id: attributionId, source, skillId: wantTool, scene: sc || scene || '' }
+    void (async () => {
+      if (!entry || entry.skillId !== wantTool) {
+        await trackSkillEntryEvent(attributionId, wantTool, sc || scene || '', source, 'entry_open', threadId)
+      }
+      await chat.openTool(wantTool, undefined, undefined, attribution)
+    })()
   }, [wantTool, ready, skillsMap]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // 首页说的那句话：登录态确认后发出去（场景首页已经认好了，地址里带着）
@@ -513,7 +525,7 @@ function ConversationRail({ threads, ws, activeThread, activeScene, view, workDo
         </div>
         </nav>
         <div className="px-3 pb-4 pt-1">
-          <button onClick={() => onNew(activeScene)} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-water-700 transition-colors hover:bg-water-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-water-700">
+          <button disabled={Boolean(activeScene && SCENE_MAP[activeScene].enabled === false)} onClick={() => onNew(activeScene)} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-water-700 transition-colors hover:bg-water-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-water-700 disabled:cursor-not-allowed disabled:opacity-50">
             <SidebarIcon name="plus" className="h-5 w-5 shrink-0" />
             新对话
           </button>
@@ -557,6 +569,7 @@ function EmptyChat({ scene, routing, onAsk, onPickScene }: {
   onPickScene: (s: WsKind) => void
 }) {
   if (scene) {
+    if (SCENE_MAP[scene].enabled === false) return <div className="p-8 text-sm text-ink-500">该场景已暂停使用，历史记录仍可查看。</div>
     const copy = SCENE_CHAT[scene]
     return (
       <div className="mx-auto mt-14 max-w-xl px-2">
@@ -581,7 +594,7 @@ function EmptyChat({ scene, routing, onAsk, onPickScene }: {
       </p>
       {routing && <p className="mt-4 text-xs text-water-700">正在判断这件事属于哪个场景…</p>}
       <div className="mt-6 grid gap-2 sm:grid-cols-2">
-        {SCENE_ORDER.map((id) => (
+        {SCENE_ORDER.filter(id => SCENE_MAP[id].enabled !== false).map((id) => (
           <button key={id} onClick={() => onPickScene(id)}
             className="rounded-2xl border border-water-200/70 bg-white/70 px-3.5 py-3 text-left transition-colors hover:border-water-400 hover:bg-white">
             <span className="text-sm font-semibold text-ink-900">{SCENE_MAP[id].icon} {SCENE_MAP[id].name}</span>
